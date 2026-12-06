@@ -164,6 +164,18 @@ def backup_dir() -> Path:
     return d
 
 
+def delete_entry(entry_id: str) -> None:
+    """删除一个条目：从 _meta.json 的 entries 移除，并删掉它的 json 文件。"""
+    meta = LibraryMeta.load()
+    if meta.applied_id == entry_id:
+        raise ValueError("不能删除正在生效的条目")
+    meta.entries = [e for e in meta.entries if e.get("id") != entry_id]
+    meta.save()
+    p = paths.entry_path(entry_id)
+    if p.exists():
+        p.unlink()
+
+
 def backup(tag: str = "manual") -> Path | None:
     """备份当前 _meta.json 和生效条目。"""
     d = backup_dir()

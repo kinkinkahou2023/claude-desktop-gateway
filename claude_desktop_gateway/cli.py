@@ -342,6 +342,75 @@ def cmd_switch(args) -> int:
     return 0
 
 
+def cmd_remove(args) -> int:
+    """删除条目（不能删正在生效的）。"""
+    ui.banner("删除条目")
+    meta = configlib.LibraryMeta.load()
+    if args.entry_id == meta.applied_id:
+        ui.fail("这个条目正在生效，不能删。先 switch 到别的条目。")
+        return 1
+    entry = configlib.GatewayEntry.load(args.entry_id)
+    if entry is None:
+        ui.fail(f"没有这个条目: {args.entry_id}")
+        return 1
+
+    ui.kv("名称", entry.name)
+    ui.kv("网关", entry.base_url)
+    if not args.yes:
+        ans = input("  确认删除？[y/N] ").strip().lower()
+        if ans not in ("y", "yes"):
+            ui.warn("已取消")
+            return 1
+
+    configlib.delete_entry(args.entry_id)
+    ui.ok(f"已删除 {entry.name}")
+    print()
+    return 0
+
+
+def cmd_prune(args) -> int:
+    """删除重复条目，只保留当前生效的和每个 (name,url) 组合里最新的一个。"""
+    ui.banner("清理重复条目")
+    meta = configlib.LibraryMeta.load()
+    entries = configlib.list_entries()
+
+    keep: set[str] = set()
+    if meta.applied_id:
+        keep.add(meta.applied_id)
+
+    seen: dict[tuple[str, str], str] = {}
+    for e in sorted(entries, key=lambda x: x.entry_id, reverse=True):
+        if e.entry_id in keep:
+            continue
+        key = (e.name, e.base_url)
+        if key in seen:
+            continue
+        seen[key] = e.entry_id
+        keep.add(e.entry_id)
+
+    doomed = [e for e in entries if e.entry_id not in keep]
+    if not doomed:
+        ui.ok("没有重复条目")
+        return 0
+
+    rows = [[S.gray(e.entry_id[:8]), e.name, ui.truncate(e.base_url, 36)]
+            for e in doomed]
+    ui.table(rows, headers=["ID", "名称", "网关"])
+    print()
+
+    if not args.yes:
+        ans = input(f"  删除这 {len(doomed)} 个？[y/N] ").strip().lower()
+        if ans not in ("y", "yes"):
+            ui.warn("已取消")
+            return 1
+
+    for e in doomed:
+        configlib.delete_entry(e.entry_id)
+    ui.ok(f"已删除 {len(doomed)} 个，保留 {len(keep)} 个")
+    print()
+    return 0
+
+
 def cmd_check(args) -> int:
     ui.banner("网关探测")
     accepted, why = _verdict_for(args.url)
@@ -682,6 +751,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("switch", help="切换生效条目")
     p.add_argument("entry_id")
     p.set_defaults(func=cmd_switch)
+
+    p = sub.add_parser("remove", help="删除一个条目（不能删生效中的）")
+    p.add_argument("entry_id")
+    p.add_argument("-y", "--yes", action="store_true", help="不询问")
+    p.set_defaults(func=cmd_remove)
+
+    p = sub.add_parser("prune", help="删除重复条目")
+    p.add_argument("-y", "--yes", action="store_true", help="不询问")
+    p.set_defaults(func=cmd_prune)
 
     p = sub.add_parser("check", help="只探测，不改配置")
     p.add_argument("--url", required=True)
