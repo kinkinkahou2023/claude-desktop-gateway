@@ -668,6 +668,72 @@ def _list_upstream_models(base: str, api_key: str, auth: str) -> tuple[bool, str
     return True, "", "\n".join(lines[:60]) if lines else "(空列表)"
 
 
+def cmd_serve(args) -> int:
+    """运行服务：cloud / tls / forward / cert。"""
+    from . import cloudgw, cloudserver, forwarder, tlsproxy
+
+    what = args.what
+
+    if what == "cert":
+        from . import mkcert
+        argv = []
+        for h in (args.host or []):
+            argv += ["--host", h]
+        argv += ["--out-dir", args.out_dir or ".", "--days", str(args.days)]
+        return mkcert.main(argv)
+
+    if what == "cloud":
+        if not args.upstream:
+            ui.banner("云端网关")
+            ui.fail("需要 --upstream，例如 https://api.deepseek.com/v1")
+            ui.step("也可以先用 cdg cloud --provider deepseek --api-key sk-xxx 生成配置")
+            return 2
+        if not args.api_key:
+            ui.fail("需要 --api-key")
+            return 2
+        cloudserver.serve(
+            listen=args.listen or "127.0.0.1:18080",
+            upstream=args.upstream,
+            api_key=args.api_key,
+            auth=args.auth or "bearer",
+            default_model=args.default_model or "",
+            extra_headers=cloudgw.parse_extra_headers(args.header or []),
+            verbose=args.verbose,
+        )
+        return 0
+
+    if what == "tls":
+        if not args.cert or not args.key:
+            ui.banner("TLS 终结器")
+            ui.fail("需要 --cert 和 --key")
+            ui.step("先生成证书：cdg serve cert --host 10.0.0.14 --out-dir .")
+            return 2
+        host, _, port = (args.listen or "0.0.0.0:8443").rpartition(":")
+        tlsproxy.serve(
+            host=host or "0.0.0.0",
+            tls_port=int(port or 8443),
+            upstream_port=args.upstream_port or 8686,
+            cert=args.cert,
+            key=args.key,
+            verbose=args.verbose,
+        )
+        return 0
+
+    if what == "forward":
+        if not args.target:
+            ui.banner("loopback 转发器")
+            ui.fail("需要 --target，例如 10.0.0.14:8686")
+            return 2
+        host, _, port = (args.listen or "127.0.0.1:18080").rpartition(":")
+        t_host, _, t_port = args.target.rpartition(":")
+        forwarder.serve(host or "127.0.0.1", int(port or 18080),
+                        t_host, int(t_port), args.verbose)
+        return 0
+
+    ui.fail(f"未知服务: {what}")
+    return 2
+
+
 def cmd_providers(_args) -> int:
     ui.banner("已知云端厂商", "预设 base URL / 协议 / 鉴权方式")
     rows = []
@@ -744,6 +810,24 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("providers", help="列出已知云端厂商")
     p.set_defaults(func=cmd_providers)
+
+    p = sub.add_parser("serve", help="运行服务：云端网关 / TLS 终结器 / 转发器 / 生成证书")
+    p.add_argument("what", choices=["cloud", "tls", "forward", "cert"])
+    p.add_argument("--listen", help="监听地址，如 127.0.0.1:18080 / 0.0.0.0:8443")
+    p.add_argument("--upstream", help="cloud: 上游 OpenAI 兼容地址")
+    p.add_argument("--api-key", default="", help="cloud: 上游 API key")
+    p.add_argument("--auth", choices=["bearer", "x-api-key"], help="cloud: 鉴权方式")
+    p.add_argument("--default-model", help="cloud: 默认模型名")
+    p.add_argument("--header", action="append", help="cloud: 额外请求头 'Name: value'")
+    p.add_argument("--cert", help="tls: 证书 PEM")
+    p.add_argument("--key", help="tls: 私钥 PEM")
+    p.add_argument("--upstream-port", type=int, help="tls: 上游明文 HTTP 端口")
+    p.add_argument("--target", help="forward: 上游 host:port")
+    p.add_argument("--host", action="append", help="cert: IP 或域名，可重复")
+    p.add_argument("--out-dir", help="cert: 输出目录")
+    p.add_argument("--days", type=int, default=825, help="cert: 有效期天数")
+    p.add_argument("--verbose", action="store_true")
+    p.set_defaults(func=cmd_serve)
 
     p = sub.add_parser("list", help="列出所有条目")
     p.set_defaults(func=cmd_list)

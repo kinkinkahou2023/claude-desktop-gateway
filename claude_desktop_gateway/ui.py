@@ -6,10 +6,40 @@
 
 from __future__ import annotations
 
+import io
 import os
 import shutil
 import sys
 from typing import Iterable, Sequence
+
+
+def _force_utf8() -> None:
+    """把 stdout/stderr 强制成 UTF-8。
+
+    PyInstaller 打包的 EXE 在中文 Windows 上默认是 GBK，
+    输出 ✔ ✖ ▸ 这些字符会抛 UnicodeEncodeError 直接崩掉。
+    """
+    for stream_name in ("stdout", "stderr"):
+        stream = getattr(sys, stream_name, None)
+        if stream is None:
+            continue
+        enc = (getattr(stream, "encoding", "") or "").lower()
+        if enc.startswith("utf"):
+            continue
+        try:
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            else:
+                buf = getattr(stream, "buffer", None)
+                if buf is not None:
+                    setattr(sys, stream_name,
+                            io.TextIOWrapper(buf, encoding="utf-8",
+                                             errors="replace", line_buffering=True))
+        except Exception:
+            pass
+
+
+_force_utf8()
 
 # ---------------------------------------------------------------- 颜色
 class _Style:
@@ -89,6 +119,11 @@ def supports_unicode() -> bool:
     return "utf" in enc or "utf" in (os.environ.get("LANG", "") + os.environ.get("LC_ALL", "")).lower()
 
 
+def _icon(uni: str, ascii_: str) -> str:
+    """按终端能力选图标，避免 GBK 终端崩掉。"""
+    return uni if supports_unicode() else ascii_
+
+
 def term_width(default: int = 80) -> int:
     try:
         return shutil.get_terminal_size((default, 24)).columns
@@ -152,15 +187,15 @@ def kv(key: str, value: str, key_width: int = 18, hint: str = "") -> None:
 
 
 def ok(text: str) -> None:
-    print(f"  {S.green('✔')} {text}")
+    print(f"  {S.green(_icon('✔', 'OK'))} {text}")
 
 
 def warn(text: str) -> None:
-    print(f"  {S.yellow('!')} {text}")
+    print(f"  {S.yellow(_icon('!', '!'))} {text}")
 
 
 def fail(text: str) -> None:
-    print(f"  {S.red('✖')} {text}")
+    print(f"  {S.red(_icon('✖', 'X'))} {text}")
 
 
 def info(text: str) -> None:
@@ -168,7 +203,7 @@ def info(text: str) -> None:
 
 
 def step(text: str) -> None:
-    print(f"  {S.cyan('▸')} {text}")
+    print(f"  {S.cyan(_icon('▸', '>'))} {text}")
 
 
 def bullet(text: str) -> None:
