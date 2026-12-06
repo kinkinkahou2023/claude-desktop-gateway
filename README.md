@@ -120,6 +120,69 @@ python -m claude_desktop_gateway.forwarder --port 18080 --target 10.0.0.14:8686
 
 ---
 
+## 云端 LLM 接入
+
+Claude Desktop 只说 Anthropic Messages API，而绝大多数云端服务说的是 OpenAI Chat Completions。
+本工具内置一个协议转换网关，把两者接上：
+
+```
+Claude Desktop ──Anthropic──> 转换网关 ──OpenAI──> 云端 API
+```
+
+### 一条命令
+
+```bash
+cdg cloud --provider deepseek --api-key sk-xxx --list-models   # 先看看有哪些模型
+cdg cloud --provider deepseek --api-key sk-xxx \
+           --models 'claude-sonnet-5,1m;claude-haiku-4-5'       # 写配置
+```
+
+`cdg cloud` 会打印出启动转换网关的命令：
+
+```bash
+python -m claude_desktop_gateway.cloudserver \
+    --upstream https://api.deepseek.com/v1 --api-key sk-xxx --listen 127.0.0.1:18080
+```
+
+### 内置厂商
+
+| 厂商 | base URL | 协议 | 鉴权 |
+|---|---|---|---|
+| openai | `https://api.openai.com/v1` | openai | bearer |
+| anthropic | `https://api.anthropic.com` | anthropic | x-api-key |
+| deepseek | `https://api.deepseek.com/v1` | openai | bearer |
+| moonshot | `https://api.moonshot.cn/v1` | openai | bearer |
+| qwen | `https://dashscope.aliyuncs.com/compatible-mode/v1` | openai | bearer |
+| siliconflow | `https://api.siliconflow.cn/v1` | openai | bearer |
+| groq | `https://api.groq.com/openai/v1` | openai | bearer |
+| together | `https://api.together.xyz/v1` | openai | bearer |
+| ollama | `http://127.0.0.1:11434/v1` | openai | bearer |
+| lmstudio | `http://127.0.0.1:1234/v1` | openai | bearer |
+
+`cdg providers` 可以看完整列表。也可以用 `--upstream` 指定任意 OpenAI 兼容服务。
+
+### 转换了什么
+
+| Anthropic | OpenAI |
+|---|---|
+| `system`（数组/字符串） | 首条 `role: "system"` 消息 |
+| `tools[].input_schema` | `tools[].function.parameters` |
+| `tool_use` 内容块 | `tool_calls` |
+| `tool_result` 内容块 | `role: "tool"` 消息 |
+| 响应 `content` 块 | `choices[].message` |
+| SSE 事件流 | `choices[].delta` → `content_block_delta` |
+
+### 已知限制
+
+* **Prompt caching 丢失**：Anthropic 的 `cache_control` 标记没法表达给 OpenAI 侧，
+  会原样丢掉 —— 不会命中缓存，token 花费比直连 Claude API 高
+* **Extended thinking 降级**：thinking 块会被当普通文本
+* **图片降级**：`[image omitted]`
+* **模型名要自己映射**：Claude 侧写 `claude-sonnet-5`，转换网关原样发给上游。
+  上游不认这个名字时，用 `--default-model` 指定
+
+---
+
 ## 1M 上下文
 
 官方支持在 `inferenceModels` 条目上声明：
@@ -160,6 +223,8 @@ cdg apply --url https://... --key ... \
 ```
 cdg status                     显示当前生效的网关配置
 cdg apply    --url ... --key ...   写入并启用一个条目
+cdg cloud    --provider ... --api-key ...   接入云端 LLM（带协议转换）
+cdg providers                列出内置的云端厂商
 cdg list                        列出所有条目
 cdg switch  <entry-id>          切换生效条目
 cdg check   --url ... --key ...  只探测，不改配置
@@ -194,6 +259,41 @@ Linux：`~/.config/Claude-3p/configLibrary/`
 `CLAUDE_USER_DATA_DIR` 环境变量可以覆盖路径。
 
 不修改 `app.asar`，不修改 `Claude.exe`，不碰签名，不动程序代码。
+
+### 默认只写 6 个键（重要）
+
+```json
+{
+  "inferenceProvider": "gateway",
+  "inferenceGatewayBaseUrl": "https://10.0.0.14:8443",
+  "inferenceGatewayAuthScheme": "bearer",
+  "inferenceGatewayApiKey": "strata-local",
+  "inferenceModels": ["claude-sonnet-5"],
+  "modelDiscoveryEnabled": false
+}
+```
+
+实测（Claude Desktop 18.35363.2.0）：**多写键会触发「Configuration may need attention」提示**。
+本工具把其余键全部做成显式开关（`--deployment-3p` / `--egress-all` / `--prefer-1m` /
+`--developer-mode` / `--default-effort`），保证默认路径一定是可用的。
+
+看到那个提示时，用 `cdg apply` 重写一遍（默认最小集）就好。
+
+### 模型名的坑
+
+模型选择器**只显示 Claude 认识的模型 ID**。写 `qwen3.6-35b` 这种自造名字会被过滤掉，
+结果是 `picker = 0`（选择器空的，界面上看不到任何模型）。
+
+用 Claude 的名字（`claude-sonnet-5` / `claude-opus-5` / `claude-haiku-4-5`），
+显示名用 `label=` 指定。绝大多数网关接受任意 model 名，会忽略这个字段、
+按自己实际加载的模型回答。
+
+```
+--models 'claude-sonnet-5,1m,label=Qwen3.6 1M'
+```
+
+开了模型自动发现（`modelDiscoveryEnabled: true`）的话，网关的 `/v1/models`
+返回的 ID 也必须是 Claude 认得的那些，否则同样被过滤成 0。
 
 ---
 

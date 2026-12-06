@@ -128,3 +128,111 @@ def explain(url: str) -> str:
             f"{host} 是局域网地址。请改用 https://，或在客户端跑 loopback 转发器。"
         )
     return f"会被拒绝 — 只支持 http/https，当前是 {parts.scheme or '(空)'}"
+
+
+# ---------------------------------------------------------------- 云端
+CLOUD_PROVIDERS: dict[str, dict[str, Any]] = {
+    "openai": {
+        "base_url": "https://api.openai.com/v1",
+        "auth": "bearer",
+        "header": "Authorization",
+        "format": "openai",
+        "models": ["gpt-4o", "gpt-4o-mini", "o3", "o4-mini"],
+    },
+    "anthropic": {
+        "base_url": "https://api.anthropic.com",
+        "auth": "x-api-key",
+        "header": "x-api-key",
+        "format": "anthropic",
+        "models": ["claude-sonnet-4-5", "claude-opus-4-1", "claude-haiku-4-5"],
+    },
+    "deepseek": {
+        "base_url": "https://api.deepseek.com/v1",
+        "auth": "bearer",
+        "header": "Authorization",
+        "format": "openai",
+        "models": ["deepseek-chat", "deepseek-reasoner"],
+    },
+    "moonshot": {
+        "base_url": "https://api.moonshot.cn/v1",
+        "auth": "bearer",
+        "header": "Authorization",
+        "format": "openai",
+        "models": ["moonshot-v1-8k", "moonshot-v1-128k"],
+    },
+    "qwen": {
+        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "auth": "bearer",
+        "header": "Authorization",
+        "format": "openai",
+        "models": ["qwen-max", "qwen-plus", "qwen-turbo"],
+    },
+    "siliconflow": {
+        "base_url": "https://api.siliconflow.cn/v1",
+        "auth": "bearer",
+        "header": "Authorization",
+        "format": "openai",
+        "models": ["deepseek-ai/DeepSeek-V3", "Qwen/Qwen3-235B-A22B"],
+    },
+    "groq": {
+        "base_url": "https://api.groq.com/openai/v1",
+        "auth": "bearer",
+        "header": "Authorization",
+        "format": "openai",
+        "models": ["llama-3.3-70b-versatile"],
+    },
+    "together": {
+        "base_url": "https://api.together.xyz/v1",
+        "auth": "bearer",
+        "header": "Authorization",
+        "format": "openai",
+        "models": ["meta-llama/Llama-3.3-70B-Instruct-Turbo"],
+    },
+    "ollama": {
+        "base_url": "http://127.0.0.1:11434/v1",
+        "auth": "bearer",
+        "header": "Authorization",
+        "format": "openai",
+        "models": ["llama3.3", "qwen3"],
+    },
+    "lmstudio": {
+        "base_url": "http://127.0.0.1:1234/v1",
+        "auth": "bearer",
+        "header": "Authorization",
+        "format": "openai",
+        "models": ["local-model"],
+    },
+}
+
+
+def provider_base_url(provider: str) -> str | None:
+    """已知厂商的默认 base URL。"""
+    p = CLOUD_PROVIDERS.get(provider.lower())
+    return p["base_url"] if p else None
+
+
+def list_providers() -> list[tuple[str, dict[str, Any]]]:
+    """所有已知厂商，按名称排序。"""
+    return sorted(CLOUD_PROVIDERS.items())
+
+
+def describe_provider(provider: str) -> str:
+    """厂商的一行说明。"""
+    p = CLOUD_PROVIDERS.get(provider.lower())
+    if not p:
+        return ""
+    models = ", ".join(p["models"][:3])
+    return f"{p['base_url']}  [{p['format']} / {p['auth']}]  例: {models}"
+
+
+def detect_format(base_url: str, model: str | None = None) -> str:
+    """猜上游是 Anthropic 格式还是 OpenAI 格式。"""
+    u = (base_url or "").lower()
+    if "/anthropic" in u or "api.anthropic.com" in u:
+        return "anthropic"
+    if any(k in u for k in ("/compatible-mode", "api.openai.com", "api.deepseek.com",
+                            "moonshot", "dashscope", "siliconflow", "groq",
+                            "together", "127.0.0.1:1234", ":11434")):
+        return "openai"
+    return "anthropic"
+

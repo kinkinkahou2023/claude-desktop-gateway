@@ -66,6 +66,31 @@ class ModelSpecError(ValueError):
     pass
 
 
+#: Claude Desktop 认识的模型 ID（含 1M 上下文的那些）。
+#:
+#: 关键点：模型选择器只显示 Claude **认识** 的模型 ID。写 `qwen3.6-35b` 这种
+#: 自造名字，app 会直接过滤掉，结果是 picker = 0（空）。
+#: 官方文档给的解法是 `behavesAs`（给别名用），但实测对完全陌生的名字不生效。
+#:
+#: 所以最省事的做法：**模型名就用 Claude 的名字**。绝大多数网关（包括
+#: Strata serve）接受任意 model 名，会忽略这个字段、按自己实际加载的模型回答。
+KNOWN_CLAUDE_MODELS = (
+    "claude-sonnet-5",
+    "claude-opus-5",
+    "claude-haiku-4-5",
+    "claude-fable-5",
+)
+
+#: 这些模型原生带 1M 上下文
+NATIVE_1M_MODELS = frozenset({"claude-sonnet-5", "claude-opus-5"})
+
+
+def looks_like_claude_model(name: str) -> bool:
+    """名字是否是 Claude Desktop 认识的模型 ID。"""
+    n = (name or "").strip().lower()
+    return any(n == m or n.startswith(m) for m in KNOWN_CLAUDE_MODELS)
+
+
 def parse_one(spec: str) -> ModelSpec:
     """解析单个模型描述。"""
     parts = [p.strip() for p in spec.split(",")]
@@ -101,6 +126,25 @@ def parse_one(spec: str) -> ModelSpec:
                 f"无法识别的选项 {opt!r}（可用：1m, 1m-extra, as=, label=, effort=）"
             )
     return m
+
+
+def check_picker_visible(specs: list[ModelSpec]) -> list[str]:
+    """挑出「Claude Desktop 的模型选择器可能不显示」的条目，返回提示信息。
+
+    模型选择器只显示 Claude 认识的模型 ID。写陌生的名字会被过滤掉，
+    picker 就变成 0（空），界面上看不到任何模型可选。
+    """
+    warnings: list[str] = []
+    for m in specs:
+        if looks_like_claude_model(m.name):
+            continue
+        warnings.append(
+            f"模型名 {m.name!r} 不是 Claude 认识的模型 ID，"
+            f"模型选择器可能显示为空（picker = 0）。"
+            f"建议改用 {', '.join(KNOWN_CLAUDE_MODELS[:3])} 之类，"
+            f"显示名用 label= 指定 —— 绝大多数网关接受任意 model 名。"
+        )
+    return warnings
 
 
 def parse(specs: str) -> list[dict[str, Any] | str]:

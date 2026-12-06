@@ -11,6 +11,15 @@ requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "claude-desktop-gateway contributors" }]
 keywords = ["claude", "claude-desktop", "llm", "gateway", "anthropic", "local-llm"]
+
+# cryptography 只被 mkcert 用（生成自签证书），核心功能不需要它。
+# 想省事可以: pip install claude-desktop-gateway[certs]
+dependencies = []
+
+[project.optional-dependencies]
+certs = ["cryptography>=41"]
+dev = ["cryptography>=41", "pytest>=7"]
+
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
