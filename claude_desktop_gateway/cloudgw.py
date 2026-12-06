@@ -272,6 +272,7 @@ def convert_stream(chunks: Iterator[bytes], model: str) -> Iterator[bytes]:
     })
 
     started_tools: set[str] = set()
+    text_started = False
     stop_reason = "end_turn"
     input_tokens = 0
     output_tokens = 0
@@ -304,10 +305,14 @@ def convert_stream(chunks: Iterator[bytes], model: str) -> Iterator[bytes]:
 
             text = delta.get("content")
             if text:
-                yield sse("content_block_start", {
-                    "type": "content_block_start", "index": 0,
-                    "content_block": {"type": "text", "text": ""},
-                })
+                # content_block_start 整个回复只能发一次；
+                # 每个 chunk 都发会让 Claude 显示为 ? / 吞字。
+                if not text_started:
+                    text_started = True
+                    yield sse("content_block_start", {
+                        "type": "content_block_start", "index": 0,
+                        "content_block": {"type": "text", "text": ""},
+                    })
                 yield sse("content_block_delta", {
                     "type": "content_block_delta", "index": 0,
                     "delta": {"type": "text_delta", "text": text},
@@ -337,7 +342,8 @@ def convert_stream(chunks: Iterator[bytes], model: str) -> Iterator[bytes]:
             if fr:
                 stop_reason = _map_stop_reason(fr)
 
-    yield sse("content_block_stop", {"type": "content_block_stop", "index": 0})
+    if text_started:
+        yield sse("content_block_stop", {"type": "content_block_stop", "index": 0})
     for idx in sorted(started_tools):
         yield sse("content_block_stop", {"type": "content_block_stop", "index": idx + 1})
 

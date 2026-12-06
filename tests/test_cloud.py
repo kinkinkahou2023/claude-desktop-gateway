@@ -209,3 +209,17 @@ if __name__ == "__main__":
             print(f"  FAIL  {fn.__name__}: {e}")
     print(f"\n{len(fns) - failed}/{len(fns)} 通过")
     sys.exit(1 if failed else 0)
+
+def test_stream_single_text_start():
+    """多个 text chunk 只能有一个 content_block_start（否则 Claude 显示 ?/吞字）。"""
+    chunks = [
+        b'data: {"choices":[{"delta":{"content":"\u4f60"}}]}\n\n',
+        b'data: {"choices":[{"delta":{"content":"\u597d"}}]}\n\n',
+        b'data: {"choices":[{"delta":{"content":"\u4e16\u754c"}}]}\n\n',
+        b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+    ]
+    text = b"".join(cloudgw.convert_stream(iter(chunks), "m")).decode()
+    starts = text.count("event: content_block_start")
+    deltas = text.count("event: content_block_delta")
+    assert starts == 1, f"content_block_start 应为 1，实际 {starts}"
+    assert deltas == 3, f"content_block_delta 应为 3，实际 {deltas}"
