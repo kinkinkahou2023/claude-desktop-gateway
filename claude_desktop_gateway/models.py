@@ -131,19 +131,42 @@ def parse_one(spec: str) -> ModelSpec:
 def check_picker_visible(specs: list[ModelSpec]) -> list[str]:
     """挑出「Claude Desktop 的模型选择器可能不显示」的条目，返回提示信息。
 
-    模型选择器只显示 Claude 认识的模型 ID。写陌生的名字会被过滤掉，
-    picker 就变成 0（空），界面上看不到任何模型可选。
+    实测结论（Claude Desktop 18.35363.2.0）：
+
+    1. gateway 模式下，模型 ID **必须能映射到 Anthropic 模型**。
+       校验函数 ax() 的报错原文：
+         expected a gateway model route referencing an Anthropic model
+         (e.g. claude-sonnet-4-5, anthropic/claude-*)
+       `qwen3.6-35b` 这种名字直接让 picker = 0（选择器空的）。
+
+    2. 只有「带前缀的 ID」才会用 labelOverride 作为显示名。
+       `claude-sonnet-5` 这种原生名，显示名由 ID 推导（"Sonnet 5"），
+       labelOverride 被忽略。
+       `anthropic/claude-sonnet-5` 这种形式，labelOverride 生效。
+
+    所以推荐写法：`anthropic/claude-sonnet-5` + labelOverride。
+    网关收到什么名字无所谓 —— 绝大多数网关忽略 model 字段，
+    按自己实际加载的模型回答。
     """
     warnings: list[str] = []
     for m in specs:
-        if looks_like_claude_model(m.name):
+        name = m.name
+        if looks_like_claude_model(name) and "/" not in name:
+            # 能用，但显示名改不了
+            warnings.append(
+                f"模型名 {name!r} 是原生 Claude ID，显示名会由 ID 推导"
+                f"（如 'Sonnet 5'），label= 会被忽略。"
+                f"想自定义显示名，改用 'anthropic/{name}' 这种带前缀的形式。"
+            )
+        elif "/" in name:
+            # anthropic/claude-* 之类，正确
             continue
-        warnings.append(
-            f"模型名 {m.name!r} 不是 Claude 认识的模型 ID，"
-            f"模型选择器可能显示为空（picker = 0）。"
-            f"建议改用 {', '.join(KNOWN_CLAUDE_MODELS[:3])} 之类，"
-            f"显示名用 label= 指定 —— 绝大多数网关接受任意 model 名。"
-        )
+        else:
+            warnings.append(
+                f"模型名 {name!r} 无法映射到 Anthropic 模型，"
+                f"模型选择器会显示为空（picker = 0）。"
+                f"请改用 'anthropic/claude-sonnet-5' 这种形式。"
+            )
     return warnings
 
 

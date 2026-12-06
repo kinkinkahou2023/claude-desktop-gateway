@@ -279,21 +279,32 @@ Linux：`~/.config/Claude-3p/configLibrary/`
 
 看到那个提示时，用 `cdg apply` 重写一遍（默认最小集）就好。
 
-### 模型名的坑
+### 模型名：想改显示名必须用 `anthropic/` 前缀
 
-模型选择器**只显示 Claude 认识的模型 ID**。写 `qwen3.6-35b` 这种自造名字会被过滤掉，
-结果是 `picker = 0`（选择器空的，界面上看不到任何模型）。
+实测（Claude Desktop 18.35363.2.0）：
 
-用 Claude 的名字（`claude-sonnet-5` / `claude-opus-5` / `claude-haiku-4-5`），
-显示名用 `label=` 指定。绝大多数网关接受任意 model 名，会忽略这个字段、
-按自己实际加载的模型回答。
+| 写法 | picker | 显示名 |
+|---|---|---|
+| `qwen3.6-35b` | **0（空）** | — |
+| `claude-sonnet-5` | 1 | `Sonnet 5`（`label=` 被忽略） |
+| `anthropic/claude-sonnet-5` + `label=Qwen3.6 1M` | 1 | **`Qwen3.6 1M`** ✅ |
+
+gateway 模式下模型 ID 必须能映射到 Anthropic 模型，源码里的校验报错原文：
 
 ```
---models 'claude-sonnet-5,1m,label=Qwen3.6 1M'
+expected a gateway model route referencing an Anthropic model
+(e.g. claude-sonnet-4-5, anthropic/claude-*)
 ```
 
-开了模型自动发现（`modelDiscoveryEnabled: true`）的话，网关的 `/v1/models`
-返回的 ID 也必须是 Claude 认得的那些，否则同样被过滤成 0。
+所以推荐：
+
+```bash
+cdg apply --url https://10.0.0.14:8443 --key your-key \
+    --models 'anthropic/claude-sonnet-5,1m,label=Qwen3.6 1M'
+```
+
+网关收到什么 model 名无所谓 —— 绝大多数网关（llama.cpp / vLLM / Strata / Ollama）
+忽略这个字段，按自己实际加载的模型回答。
 
 ---
 

@@ -246,7 +246,6 @@ def cmd_apply(args) -> int:
 
     for w in models.check_picker_visible(specs):
         ui.warn(w)
-        ui.bullet("网关一般会忽略 model 名、按实际加载的模型回答，所以用 Claude 的名字最稳。")
         print()
 
     b = configlib.backup("before-apply")
