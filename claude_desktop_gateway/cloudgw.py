@@ -380,6 +380,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--listen", default="127.0.0.1:18080", help="本地监听 host:port")
     ap.add_argument("--header", action="append", default=[],
                     help="额外请求头，格式 'Name: value'，可重复")
+    ap.add_argument("--model-map", action="append", default=[],
+                    help="模型名映射 'claude-sonnet-5=真实模型名'，可重复")
     return ap
 
 
@@ -388,5 +390,14 @@ def parse_extra_headers(items: list[str]) -> dict[str, str]:
     for it in items:
         if ":" in it:
             k, _, v = it.partition(":")
+            out[k.strip()] = v.strip()
+    return out
+
+def parse_model_map(items) -> dict[str, str]:
+    """解析 --model-map 'claude-sonnet-5=real-model'，可重复。"""
+    out: dict[str, str] = {}
+    for it in (items or []):
+        if "=" in it:
+            k, _, v = it.partition("=")
             out[k.strip()] = v.strip()
     return out

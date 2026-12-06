@@ -29,6 +29,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     default_model = ""
     extra_headers: dict[str, str] = {}
     verbose = False
+    model_map: dict = {}
 
     def log_message(self, fmt: str, *args) -> None:
         if self.verbose:
@@ -106,6 +107,19 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def _handle_messages(self) -> None:
         body = self._read_body()
         oai = cloudgw.anthropic_to_openai(body, self.default_model)
+        req_model = oai.get("model") or ""
+        candidates = [req_model]
+        if req_model.startswith("anthropic/"):
+            candidates.append(req_model[len("anthropic/"):])
+        else:
+            candidates.append("anthropic/" + req_model)
+        for c in candidates:
+            if c in self.model_map:
+                oai["model"] = self.model_map[c]
+                break
+        else:
+            if self.default_model:
+                oai["model"] = self.default_model
         url = self.upstream.rstrip("/") + "/chat/completions"
         req = urllib.request.Request(
             url, data=json.dumps(oai).encode(),
@@ -161,7 +175,7 @@ class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 def serve(listen: str, upstream: str, api_key: str, auth: str,
           default_model: str, extra_headers: dict[str, str],
-          verbose: bool = False) -> None:
+          verbose: bool = False, model_map=None) -> None:
     host, _, port = listen.rpartition(":")
     host = host or "127.0.0.1"
 
@@ -171,6 +185,7 @@ def serve(listen: str, upstream: str, api_key: str, auth: str,
     _Handler.default_model = default_model
     _Handler.extra_headers = extra_headers
     _Handler.verbose = verbose
+    _Handler.model_map = model_map or {}
 
     httpd = _Server((host, int(port)), _Handler)
 
@@ -210,6 +225,7 @@ def main(argv: list[str] | None = None) -> int:
         args.default_model,
         cloudgw.parse_extra_headers(args.header),
         verbose=False,
+        model_map=cloudgw.parse_model_map(args.model_map),
     )
     return 0
 

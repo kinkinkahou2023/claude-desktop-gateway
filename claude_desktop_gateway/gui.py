@@ -204,15 +204,21 @@ class App:
         def work():
             try:
                 listen = "127.0.0.1:18100"
-                port = "18100"
-                # 用计划任务装一个持久网关，重启 Claude/重启电脑都不掉
+                # 模型名映射：anthropic/claude-xxx=真实模型名
+                from . import models as mdl
+                map_args = ""
+                for spec, real in zip(specs, reals):
+                    rid = (spec.split(",")[0] or "").replace("anthropic/", "")
+                    if real and rid:
+                        map_args += f' --model-map "{rid}={real}"'
                 if getattr(sys, "frozen", False):
                     exe = sys.executable
-                    args = f'serve cloud --upstream "{base}" --api-key "{key}" --listen {listen}'
+                    args = (f'serve cloud --upstream "{base}" --api-key "{key}" '
+                            f'--listen {listen}{map_args}')
                 else:
                     exe = sys.executable
                     args = (f'-m claude_desktop_gateway.cloudserver --upstream "{base}" '
-                            f'--api-key "{key}" --listen {listen}')
+                            f'--api-key "{key}" --listen {listen}{map_args}')
                 svc = service.install("cdg-cloud-gateway", exe, args)
                 time.sleep(2)
 

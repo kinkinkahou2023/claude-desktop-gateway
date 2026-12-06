@@ -699,6 +699,7 @@ def cmd_serve(args) -> int:
             default_model=args.default_model or "",
             extra_headers=cloudgw.parse_extra_headers(args.header or []),
             verbose=args.verbose,
+            model_map=cloudgw.parse_model_map(args.model_map or []),
         )
         return 0
 
@@ -819,6 +820,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--auth", choices=["bearer", "x-api-key"], help="cloud: 鉴权方式")
     p.add_argument("--default-model", help="cloud: 默认模型名")
     p.add_argument("--header", action="append", help="cloud: 额外请求头 'Name: value'")
+    p.add_argument("--model-map", action="append", default=[],
+                   help="cloud: 模型名映射 'claude-sonnet-5=真实模型名'，可重复")
     p.add_argument("--cert", help="tls: 证书 PEM")
     p.add_argument("--key", help="tls: 私钥 PEM")
     p.add_argument("--upstream-port", type=int, help="tls: 上游明文 HTTP 端口")

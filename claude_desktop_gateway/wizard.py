@@ -9,6 +9,13 @@ from urllib.parse import urlsplit
 from . import urlrules
 
 ROLES = ["sonnet", "opus", "fable", "haiku"]
+# Claude 认识的模型 ID 必须带版本号，否则报 "Configured model not available"
+ROLE_IDS = {
+    "sonnet": "claude-sonnet-5",
+    "opus": "claude-opus-5",
+    "fable": "claude-fable-5",
+    "haiku": "claude-haiku-4-5",
+}
 COLORS = {"bg": "#1e1e1e", "panel": "#252526", "fg": "#d4d4d4",
           "accent": "#4ec9b0", "blue": "#569cd6", "purple": "#c586c0"}
 
@@ -154,7 +161,7 @@ class Wiz:
         for role, disp, real, v in self.rows:
             real_model = (real.get() or "").strip() or f"claude-{role}"
             display = (disp.get() or "").strip()
-            parts = [f"anthropic/claude-{role}"]
+            parts = [f"anthropic/{ROLE_IDS.get(role, role)}"]
             if v.get():
                 parts.append("1m")
             if display:
@@ -305,7 +312,7 @@ class CloudWiz:
         for role, disp, real, v in self.rows:
             display = (disp.get() or "").strip()
             real_model = (real.get() or "").strip()
-            parts = [f"anthropic/claude-{role}"]
+            parts = [f"anthropic/{ROLE_IDS.get(role, role)}"]
             if v.get():
                 parts.append("1m")
             if display:
