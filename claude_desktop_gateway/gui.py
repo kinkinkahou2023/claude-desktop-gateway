@@ -46,6 +46,7 @@ class App:
             ("查看状态", "status", "#569cd6"),
             ("全链路体检", "doctor", "#569cd6"),
             ("云端接入", "cloud", "#c586c0"),
+            ("管理条目", "manage", "#d7ba7d"),
         ]:
             tk.Button(bar, text=text, command=lambda k=key: self.run(k),
                       bg=PANEL, fg=color, font=fb, relief="flat", padx=10, pady=6,
@@ -70,6 +71,10 @@ class App:
     def run(self, key):
         if key == "cloud":
             self.cloud_wizard()
+            return
+        if key == "manage":
+            from .wizard import Manager
+            Manager(self.root, self)
             return
         self.status.config(text="运行中: " + key + " ...")
         self.text.delete("1.0", "end")
@@ -192,28 +197,24 @@ class App:
         CloudWiz(self.root, self)
 
     def run_cloud(self, base, key, provider, specs, reals):
-        """云端配置：起协议转换网关 + 写 Claude 配置。
-
-        说明：Claude Desktop 只有【一个全局网关地址】，无法按档位分别指向
-        不同服务商。所以这里所有档位都走同一个网关。若要多服务商，
-        需一个支持路由的上游网关（如 LiteLLM），本工具负责把它接进来。
-        """
-        from . import configlib, models as mdl
-        import subprocess, sys, time
+        """云端配置：注册持久网关（计划任务，开机自启）+ 写 Claude 配置。"""
+        from . import configlib, models as mdl, service
+        import sys, time
 
         def work():
             try:
                 listen = "127.0.0.1:18100"
+                port = "18100"
+                # 用计划任务装一个持久网关，重启 Claude/重启电脑都不掉
                 if getattr(sys, "frozen", False):
-                    cmd = [sys.executable, "serve", "cloud",
-                           "--upstream", base, "--api-key", key, "--listen", listen]
+                    exe = sys.executable
+                    args = f'serve cloud --upstream "{base}" --api-key "{key}" --listen {listen}'
                 else:
-                    cmd = [sys.executable, "-m", "claude_desktop_gateway.cloudserver",
-                           "--upstream", base, "--api-key", key, "--listen", listen]
-                creation = 0x00000008 if sys.platform == "win32" else 0
-                subprocess.Popen(cmd, creationflags=creation,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                time.sleep(1)
+                    exe = sys.executable
+                    args = (f'-m claude_desktop_gateway.cloudserver --upstream "{base}" '
+                            f'--api-key "{key}" --listen {listen}')
+                svc = service.install("cdg-cloud-gateway", exe, args)
+                time.sleep(2)
 
                 cfg = {
                     "inferenceProvider": "gateway",
@@ -229,12 +230,11 @@ class App:
 
                 msg = (f"服务商: {provider}\n"
                        f"上游: {base}\n"
+                       f"网关: {listen}（开机自启）\n"
                        f"模型档位: {len(specs)} 个\n\n"
                        f"✅ 配置完成\n重启 Claude Desktop 后生效。\n"
-                       f"\n说明：Claude 只有一个全局网关地址，"
-                       f"四个档位都走这个服务商。要同时用多家，"
-                       f"请部署 LiteLLM 之类的路由网关，"
-                       f"再把它的地址填到「上游地址」。")
+                       f"\n网关服务状态: {svc}\n"
+                       f"说明：Claude 只有一个全局网关地址，四个档位都走这个服务商。")
             except Exception as e:
                 msg = f"❌ 错误: {e!r}"
             self.q.put(("setup", msg))

@@ -67,22 +67,20 @@ def make_config(local_url: str, key: str, name: str, model: str) -> dict:
 
 
 def start_forwarder(port: int, target_host: str, target_port: int) -> bool:
-    """在后台启动转发器进程。"""
-    import subprocess
+    """注册持久转发器（计划任务，开机自启）。"""
+    from . import service
+    import sys
     listen = f"127.0.0.1:{port}"
     if getattr(sys, "frozen", False):
-        # PyInstaller EXE：用 serve forward 子命令，参数是 --listen
-        cmd = [sys.executable, "serve", "forward",
-               "--listen", listen, "--target", f"{target_host}:{target_port}"]
+        exe = sys.executable
+        args = f'serve forward --listen {listen} --target {target_host}:{target_port}'
     else:
-        cmd = [sys.executable, "-m", "claude_desktop_gateway.forwarder",
-               "--listen", "127.0.0.1", "--port", str(port),
-               "--target", f"{target_host}:{target_port}"]
-    creation = 0x00000008 if sys.platform == "win32" else 0  # DETACHED_PROCESS
+        exe = sys.executable
+        args = (f'-m claude_desktop_gateway.forwarder --listen 127.0.0.1 '
+                f'--port {port} --target {target_host}:{target_port}')
     try:
-        subprocess.Popen(cmd, creationflags=creation,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return True
+        svc = service.install("cdg-forwarder", exe, args)
+        return "OK" in svc or svc.strip() == ""
     except Exception:
         return False
 

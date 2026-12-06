@@ -316,3 +316,63 @@ class CloudWiz:
         self.app.status.config(text="正在配置云端 ...")
         self.app.root.update()
         self.app.run_cloud(base, key, provider, specs, reals)
+class Manager:
+    """条目管理：列表 + 启用 + 删除，不用看命令行。"""
+    def __init__(self, parent, app):
+        self.app = app
+        self.win = tk.Toplevel(parent)
+        self.win.title("管理配置条目")
+        self.win.geometry("760x460")
+        self.win.configure(bg=COLORS["bg"])
+        self._build()
+        self.refresh()
+
+    def _build(self):
+        top = tk.Frame(self.win, bg=COLORS["bg"])
+        top.pack(fill="x", padx=18, pady=(14, 8))
+        tk.Label(top, text="◈ 配置条目", font=tf.Font(size=15, weight="bold"),
+                 fg=COLORS["accent"], bg=COLORS["bg"]).pack(side="left")
+        tk.Button(top, text="刷新", command=self.refresh, bg=COLORS["panel"],
+                  fg=COLORS["fg"], font=tf.Font(size=10), relief="flat",
+                  padx=10, pady=4).pack(side="right")
+
+        self.listbox = tk.Frame(self.win, bg=COLORS["panel"])
+        self.listbox.pack(fill="both", expand=True, padx=18, pady=8)
+
+    def refresh(self):
+        from . import configlib
+        for w in list(self.listbox.winfo_children()):
+            w.destroy()
+        meta = configlib.LibraryMeta.load()
+        entries = configlib.list_entries()
+        f = tf.Font(size=10)
+        fb = tf.Font(size=10, weight="bold")
+        for i, e in enumerate(entries):
+            row = tk.Frame(self.listbox, bg=COLORS["panel"], padx=10, pady=6)
+            row.pack(fill="x", pady=3)
+            active = e.entry_id == meta.applied_id
+            mark = "● 生效中" if active else "○"
+            tk.Label(row, text=mark, fg=COLORS["accent"] if active else "#666",
+                     bg=COLORS["panel"], font=fb, width=9, anchor="w").pack(side="left")
+            tk.Label(row, text=e.name or "?", fg=COLORS["fg"], bg=COLORS["panel"],
+                     font=fb, width=22, anchor="w").pack(side="left")
+            tk.Label(row, text=e.base_url, fg="#888", bg=COLORS["panel"],
+                     font=f, width=34, anchor="w").pack(side="left")
+            if not active:
+                tk.Button(row, text="启用", command=lambda id=e.entry_id: self.activate(id),
+                          bg=COLORS["blue"], fg="#fff", font=f, relief="flat",
+                          padx=10, pady=3).pack(side="left", padx=4)
+                tk.Button(row, text="删除", command=lambda id=e.entry_id: self.remove(id),
+                          bg="#5a2d2d", fg="#f88", font=f, relief="flat",
+                          padx=10, pady=3).pack(side="left", padx=4)
+
+    def activate(self, entry_id):
+        from . import configlib
+        configlib.switch_to(entry_id)
+        self.refresh()
+        messagebox.showinfo("已切换", "重启 Claude Desktop 后生效。", parent=self.win)
+
+    def remove(self, entry_id):
+        from . import configlib
+        configlib.delete_entry(entry_id)
+        self.refresh()
