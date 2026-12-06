@@ -16,6 +16,7 @@ block_cipher = None
 # 只打包真正需要的模块，避免把整个标准库塞进去
 hiddenimports = [
     "claude_desktop_gateway.cli",
+    "claude_desktop_gateway.gui",
     "claude_desktop_gateway.configlib",
     "claude_desktop_gateway.models",
     "claude_desktop_gateway.paths",
@@ -29,7 +30,7 @@ hiddenimports = [
 ]
 
 excludes = [
-    "tkinter", "matplotlib", "numpy", "pandas", "scipy",
+    "matplotlib", "numpy", "pandas", "scipy",
     "PyQt5", "PyQt6", "PySide2", "PySide6",
     "IPython", "jupyter", "notebook", "pytest",
     "setuptools", "pip", "wheel",
@@ -67,7 +68,7 @@ exe = EXE(
     upx=True,
     upx_exclude=[],
     runtime_tmpdir=None,
-    console=True,
+    console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,
