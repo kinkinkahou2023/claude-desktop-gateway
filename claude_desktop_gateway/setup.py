@@ -121,8 +121,15 @@ def setup(address: str, key: str = "", name: str = "我的模型",
 
     ok, detail = probe(local_url, key)
     if not ok:
+        hint = detail
+        if "401" in detail or "Unauthorized" in detail:
+            hint = ("API Key 不对或没填。" + detail +
+                    "\n请重新点一键配置，API Key 填你 LLM 服务的密钥"
+                    "（Strata 一般是 strata-local）。")
+        elif "timed out" in detail.lower() or "超时" in detail:
+            hint = detail + "\n转发器可能没起来或服务不可达。"
         return {"ok": False, "mode": mode, "url": local_url,
-                "message": f"网关不可达，未写入配置：{detail}"}
+                "message": f"网关不可达，未写入配置：{hint}"}
 
     cfg = make_config(local_url, key, name, model)
     entry = configlib.create_entry(name, cfg)

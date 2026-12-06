@@ -158,7 +158,10 @@ class App:
         addr = addr.strip().rstrip("/")
         if addr.endswith("/v1"):
             addr = addr[:-3]
-        key = simpledialog.askstring("API Key", "API Key（可留空）：", parent=self.root) or ""
+        key = simpledialog.askstring("API Key", "你 LLM 的 API Key（Strata 一般是 strata-local；没有就留空）：",
+                initialvalue="strata-local", parent=self.root)
+        if key is None:
+            return
         name = simpledialog.askstring("名称", "起个名字：",
                 initialvalue="我的模型", parent=self.root) or "我的模型"
         model = simpledialog.askstring("模型", "模型名：",
