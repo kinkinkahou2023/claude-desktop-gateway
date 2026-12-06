@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "claude-desktop-gateway"
+version = "0.1.0"
+description = "把 Claude Desktop (3P) 指向你自己的模型服务：命令行配置、1M 上下文、loopback/HTTPS 两条直连路径"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "claude-desktop-gateway contributors" }]
+keywords = ["claude", "claude-desktop", "llm", "gateway", "anthropic", "local-llm"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+
+[project.urls]
+Homepage = "https://github.com/OWNER/claude-desktop-gateway"
+Documentation = "https://claude.com/docs/third-party/claude-desktop/gateway"
+
+[project.scripts]
+cdg = "claude_desktop_gateway.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["claude_desktop_gateway*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
