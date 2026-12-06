@@ -144,41 +144,36 @@ class App:
 
 
     def wizard(self):
-        """一键配置：只填 LLM 地址，服务端零改动。"""
-        from . import setup
-        self.text.delete("1.0", "end")
-        self.text.insert("end", "⚡ 一键配置\n")
-        self.text.insert("end", "只填地址，工具在【客户端】自动解决。\n\n")
-        addr = simpledialog.askstring(
-            "一键配置 · 地址",
-            "你的 LLM 地址：\n\n例：\n  http://10.0.0.14:8686\n  http://127.0.0.1:11434\n  https://api.xxx.com",
-            initialvalue="http://10.0.0.14:8686", parent=self.root)
-        if not addr:
-            return
-        addr = addr.strip().rstrip("/")
-        if addr.endswith("/v1"):
-            addr = addr[:-3]
-        key = simpledialog.askstring("API Key", "你 LLM 的 API Key（Strata 一般是 strata-local；没有就留空）：",
-                initialvalue="strata-local", parent=self.root)
-        if key is None:
-            return
-        name = simpledialog.askstring("名称", "起个名字：",
-                initialvalue="我的模型", parent=self.root) or "我的模型"
-        model = simpledialog.askstring("模型", "模型名：",
-                initialvalue="anthropic/claude-sonnet-5,1m,label=我的模型", parent=self.root)
-        model = model or "anthropic/claude-sonnet-5"
-        self.status.config(text="正在配置 ...")
-        self.root.update()
-        self._do_setup(addr, key, name, model)
+        """打开图形向导：填地址 -> 获取模型 -> 映射表 -> 保存。"""
+        from .wizard import Wiz
+        Wiz(self.root, self)
 
-    def _do_setup(self, addr, key, name, model):
+    def run_models(self, addr, key, name, specs, model_ids):
+        """按向导的配置写入：addr 指向服务，specs 是多条模型映射。"""
         def work():
             from . import setup
             try:
-                r = setup.setup(addr, key, name, model)
+                first = specs[0] if specs else "anthropic/claude-sonnet-5"
+                r = setup.setup(addr, key, name, first)
+                if r["ok"]:
+                    # 用向导的多模型列表覆盖刚写入条目的 models
+                    import json
+                    from . import configlib, models as mdl
+                    entry = configlib.GatewayEntry.load(r["entry"])
+                    parsed = []
+                    for spec in specs:
+                        for one in spec.split(","):
+                            pass
+                        m = mdl.parse_one(spec)
+                        parsed.append(m.to_config())
+                    # 让实际请求模型名生效：必须写网关能懂的名字
+                    # 这里把用户选的 real model 作为 label 保留，ID 用 anthropic/claude-*
+                    entry.config["inferenceModels"] = parsed
+                    entry.save()
                 msg = (f"地址: {r['url']}\n"
                        f"模式: {r['mode']}\n"
                        f"探测: {r['message']}\n"
+                       f"模型: {len(specs)} 个\n"
                        f"\n{'✅ 配置完成' if r['ok'] else '❌ 失败'}\n")
                 if r["ok"]:
                     msg += "\n重启 Claude Desktop 后生效。"
