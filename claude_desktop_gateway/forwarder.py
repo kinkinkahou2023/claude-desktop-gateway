@@ -39,11 +39,17 @@ class _Pipe(socketserver.BaseRequestHandler):
             return
         client = self.request
         with up:
-            self._copy(client, up, client_to_up=True)
-            self._copy(up, client, client_to_up=False)
+            # 双向必须并发：HTTP 客户端发完请求后不会关闭连接，
+            # 它在等响应。串行转发会导致 up->client 永远不执行（死锁）。
+            t1 = threading.Thread(target=self._copy, args=(client, up))
+            t2 = threading.Thread(target=self._copy, args=(up, client))
+            t1.start()
+            t2.start()
+            t1.join()
+            t2.join()
 
     @staticmethod
-    def _copy(src, dst, client_to_up):
+    def _copy(src, dst):
         try:
             while True:
                 data = src.recv(65536)

@@ -67,14 +67,17 @@ def make_config(local_url: str, key: str, name: str, model: str) -> dict:
 
 
 def start_forwarder(port: int, target_host: str, target_port: int) -> bool:
-    """在后台启动转发器进程（Windows 用 pythonw 或 DETACHED_PROCESS）。"""
+    """在后台启动转发器进程。"""
     import subprocess
-    cmd = [sys.executable, "-m", "claude_desktop_gateway.forwarder",
-           "--port", str(port), "--target", f"{target_host}:{target_port}"]
-    # PyInstaller EXE 里 sys.executable 是 exe 自己，加 serve forward 参数
+    listen = f"127.0.0.1:{port}"
     if getattr(sys, "frozen", False):
+        # PyInstaller EXE：用 serve forward 子命令，参数是 --listen
         cmd = [sys.executable, "serve", "forward",
-               "--port", str(port), "--target", f"{target_host}:{target_port}"]
+               "--listen", listen, "--target", f"{target_host}:{target_port}"]
+    else:
+        cmd = [sys.executable, "-m", "claude_desktop_gateway.forwarder",
+               "--listen", "127.0.0.1", "--port", str(port),
+               "--target", f"{target_host}:{target_port}"]
     creation = 0x00000008 if sys.platform == "win32" else 0  # DETACHED_PROCESS
     try:
         subprocess.Popen(cmd, creationflags=creation,
@@ -101,6 +104,15 @@ def setup(address: str, key: str = "", name: str = "我的模型",
     if info["needs_forward"]:
         if auto_start and not reachable("127.0.0.1", fwd_port):
             start_forwarder(fwd_port, info["host"], info["port"])
+            # 等转发器起来（最多 5 秒）
+            import time
+            for _ in range(25):
+                if reachable("127.0.0.1", fwd_port):
+                    break
+                time.sleep(0.2)
+        if not reachable("127.0.0.1", fwd_port):
+            return {"ok": False, "mode": "", "url": "",
+                    "message": f"转发器 127.0.0.1:{fwd_port} 没能启动"}
         local_url = f"http://127.0.0.1:{fwd_port}"
         mode = "loopback 转发（客户端解决，零服务端改动）"
     else:
@@ -108,6 +120,10 @@ def setup(address: str, key: str = "", name: str = "我的模型",
         mode = "直连"
 
     ok, detail = probe(local_url, key)
+    if not ok:
+        return {"ok": False, "mode": mode, "url": local_url,
+                "message": f"网关不可达，未写入配置：{detail}"}
+
     cfg = make_config(local_url, key, name, model)
     entry = configlib.create_entry(name, cfg)
 
