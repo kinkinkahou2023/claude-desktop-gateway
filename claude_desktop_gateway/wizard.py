@@ -166,3 +166,153 @@ class Wiz:
         self.app.root.update()
         # 复用 app 的 run_setup：传多条 spec
         self.app.run_models(url, key, name, specs, self.model_ids)
+
+class CloudWiz:
+    """云端接入向导：厂商下拉 -> Key -> 获取模型 -> 映射表 -> 保存。"""
+    def __init__(self, parent, app):
+        self.app = app
+        self.win = tk.Toplevel(parent)
+        self.win.title("云端接入向导")
+        self.win.geometry("940x560")
+        self.win.minsize(860, 520)
+        self.win.configure(bg=COLORS["bg"])
+        self.model_ids = []
+        self._build()
+
+    def _build(self):
+        from . import urlrules
+        top = tk.Frame(self.win, bg=COLORS["bg"])
+        top.pack(fill="x", padx=18, pady=(16, 6))
+        tk.Label(top, text="◈ 云端接入", font=tf.Font(size=16, weight="bold"),
+                 fg=COLORS["accent"], bg=COLORS["bg"]).pack(side="left")
+
+        f = tf.Font(size=10)
+        fb = tf.Font(size=10, weight="bold")
+        row1 = tk.Frame(self.win, bg=COLORS["bg"])
+        row1.pack(fill="x", padx=18, pady=6)
+        tk.Label(row1, text="厂商：", fg=COLORS["fg"], bg=COLORS["bg"], font=fb).pack(side="left")
+        names = [n for n, _ in urlrules.list_providers()]
+        self.provider = ttk.Combobox(row1, values=names, width=18, font=f, state="readonly")
+        self.provider.set("deepseek")
+        self.provider.pack(side="left", padx=6)
+        self.provider.bind("<<ComboboxSelected>>", self._on_provider)
+
+        tk.Label(row1, text="API Key：", fg=COLORS["fg"], bg=COLORS["bg"], font=fb).pack(side="left", padx=(16, 0))
+        self.key = tk.Entry(row1, bg="#161616", fg=COLORS["fg"], font=f, width=32,
+                            insertbackground=COLORS["fg"], relief="flat")
+        self.key.pack(side="left", padx=6, ipady=4)
+
+        row2 = tk.Frame(self.win, bg=COLORS["bg"])
+        row2.pack(fill="x", padx=18, pady=4)
+        tk.Label(row2, text="上游地址：", fg=COLORS["fg"], bg=COLORS["bg"], font=fb).pack(side="left")
+        self.base = tk.Entry(row2, bg="#161616", fg=COLORS["fg"], font=f, width=48,
+                             insertbackground=COLORS["fg"], relief="flat")
+        self.base.pack(side="left", padx=6, ipady=4)
+        self._set_base("deepseek")
+
+        row3 = tk.Frame(self.win, bg=COLORS["bg"])
+        row3.pack(fill="x", padx=18, pady=4)
+        self.btn_fetch = tk.Button(row3, text="⇩ 获取模型列表", command=self.fetch,
+                                   bg=COLORS["blue"], fg="#fff", font=fb, relief="flat", padx=14, pady=6)
+        self.btn_fetch.pack(side="left")
+        self.hint = tk.Label(row3, text="点一下自动列出云端模型", fg="#888", bg=COLORS["bg"])
+        self.hint.pack(side="left", padx=12)
+
+        tbl = tk.Frame(self.win, bg=COLORS["panel"], padx=10, pady=10)
+        tbl.pack(fill="both", expand=True, padx=18, pady=10)
+        heads = ["模型角色", "菜单显示名", "实际请求模型（选一个）", "声明 1M"]
+        for i, h in enumerate(heads):
+            tk.Label(tbl, text=h, fg=COLORS["accent"], bg=COLORS["panel"], font=fb,
+                     anchor="w").grid(row=0, column=i, padx=6, pady=(0, 8), sticky="w")
+        self.rows = []
+        for ri, role in enumerate(ROLES, start=1):
+            tk.Label(tbl, text=role, fg=COLORS["purple"], bg=COLORS["panel"], font=fb,
+                     width=12, anchor="w").grid(row=ri, column=0, padx=6, pady=4, sticky="w")
+            disp = tk.Entry(tbl, bg="#161616", fg=COLORS["fg"], font=f, width=26,
+                            insertbackground=COLORS["fg"], relief="flat")
+            disp.insert(0, f"云端 {role}")
+            disp.grid(row=ri, column=1, padx=6, pady=4, ipady=3, sticky="w")
+            real = ttk.Combobox(tbl, width=30, font=f, state="normal")
+            real.grid(row=ri, column=2, padx=6, pady=4, sticky="w")
+            v = tk.BooleanVar(value=True)
+            tk.Checkbutton(tbl, variable=v, bg=COLORS["panel"], fg=COLORS["fg"],
+                           selectcolor="#2d2d30", activebackground=COLORS["panel"]).grid(
+                           row=ri, column=3, padx=6, pady=4, sticky="w")
+            self.rows.append((role, disp, real, v))
+
+        bot = tk.Frame(self.win, bg=COLORS["bg"])
+        bot.pack(fill="x", padx=18, pady=12)
+        tk.Button(bot, text="保存并应用", command=self.save, bg="#ce9178", fg="#1a1a1a",
+                  font=fb, relief="flat", padx=18, pady=8).pack(side="right")
+        tk.Button(bot, text="取消", command=self.win.destroy, bg=COLORS["panel"],
+                  fg=COLORS["fg"], font=fb, relief="flat", padx=14, pady=8).pack(side="right", padx=8)
+
+    def _set_base(self, name):
+        from . import urlrules
+        u = urlrules.provider_base_url(name) or ""
+        self.base.delete(0, "end")
+        self.base.insert(0, u)
+
+    def _on_provider(self, event=None):
+        self._set_base(self.provider.get().strip())
+
+    def fetch(self):
+        base = self.base.get().strip().rstrip("/")
+        key = self.key.get().strip()
+        self.btn_fetch.config(state="disabled", text="获取中...")
+
+        def work():
+            ids, err = self._fetch(base, key)
+            self.win.after(0, lambda: self._done(ids, err))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _fetch(self, base, key):
+        import urllib.request
+        u = base + "/models"
+        req = urllib.request.Request(u, headers={
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + (key or "x")})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                data = json.loads(r.read().decode("utf-8", "replace"))
+        except Exception as e:
+            return [], str(e)
+        items = data.get("data") if isinstance(data, dict) else None
+        if not isinstance(items, list):
+            return [], "响应里没有 data 数组"
+        ids = [str(it.get("id")) for it in items if isinstance(it, dict) and it.get("id")]
+        return ids, ""
+
+    def _done(self, ids, err):
+        self.btn_fetch.config(state="normal", text="⇩ 获取模型列表")
+        if err:
+            self.hint.config(text="失败: " + err[:60])
+            messagebox.showerror("获取失败", err, parent=self.win)
+            return
+        self.model_ids = ids
+        for role, disp, real, v in self.rows:
+            real["values"] = ids
+            if ids:
+                real.set(ids[0])
+        self.hint.config(text=f"✓ 找到 {len(ids)} 个模型，已自动填入")
+
+    def save(self):
+        base = self.base.get().strip().rstrip("/")
+        key = self.key.get().strip()
+        provider = self.provider.get().strip()
+        specs = []
+        reals = []
+        for role, disp, real, v in self.rows:
+            display = (disp.get() or "").strip()
+            real_model = (real.get() or "").strip()
+            parts = [f"anthropic/claude-{role}"]
+            if v.get():
+                parts.append("1m")
+            if display:
+                parts.append(f"label={display}")
+            specs.append(",".join(parts))
+            reals.append(real_model)
+        self.win.destroy()
+        self.app.status.config(text="正在配置云端 ...")
+        self.app.root.update()
+        self.app.run_cloud(base, key, provider, specs, reals)

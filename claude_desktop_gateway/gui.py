@@ -68,6 +68,9 @@ class App:
         self.run("status")
 
     def run(self, key):
+        if key == "cloud":
+            self.cloud_wizard()
+            return
         self.status.config(text="运行中: " + key + " ...")
         self.text.delete("1.0", "end")
         threading.Thread(target=self._worker, args=(key,), daemon=True).start()
@@ -177,6 +180,61 @@ class App:
                        f"\n{'✅ 配置完成' if r['ok'] else '❌ 失败'}\n")
                 if r["ok"]:
                     msg += "\n重启 Claude Desktop 后生效。"
+            except Exception as e:
+                msg = f"❌ 错误: {e!r}"
+            self.q.put(("setup", msg))
+        threading.Thread(target=work, daemon=True).start()
+
+
+    def cloud_wizard(self):
+        """打开云端接入向导。"""
+        from .wizard import CloudWiz
+        CloudWiz(self.root, self)
+
+    def run_cloud(self, base, key, provider, specs, reals):
+        """云端配置：起协议转换网关 + 写 Claude 配置。
+
+        说明：Claude Desktop 只有【一个全局网关地址】，无法按档位分别指向
+        不同服务商。所以这里所有档位都走同一个网关。若要多服务商，
+        需一个支持路由的上游网关（如 LiteLLM），本工具负责把它接进来。
+        """
+        from . import configlib, models as mdl
+        import subprocess, sys, time
+
+        def work():
+            try:
+                listen = "127.0.0.1:18100"
+                if getattr(sys, "frozen", False):
+                    cmd = [sys.executable, "serve", "cloud",
+                           "--upstream", base, "--api-key", key, "--listen", listen]
+                else:
+                    cmd = [sys.executable, "-m", "claude_desktop_gateway.cloudserver",
+                           "--upstream", base, "--api-key", key, "--listen", listen]
+                creation = 0x00000008 if sys.platform == "win32" else 0
+                subprocess.Popen(cmd, creationflags=creation,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                time.sleep(1)
+
+                cfg = {
+                    "inferenceProvider": "gateway",
+                    "inferenceGatewayBaseUrl": f"http://{listen}",
+                    "inferenceGatewayAuthScheme": "bearer",
+                    "inferenceGatewayApiKey": "local",
+                    "inferenceModels": [],
+                    "modelDiscoveryEnabled": False,
+                }
+                for spec in specs:
+                    cfg["inferenceModels"].append(mdl.parse_one(spec).to_config())
+                entry = configlib.create_entry(f"云端 {provider}", cfg)
+
+                msg = (f"服务商: {provider}\n"
+                       f"上游: {base}\n"
+                       f"模型档位: {len(specs)} 个\n\n"
+                       f"✅ 配置完成\n重启 Claude Desktop 后生效。\n"
+                       f"\n说明：Claude 只有一个全局网关地址，"
+                       f"四个档位都走这个服务商。要同时用多家，"
+                       f"请部署 LiteLLM 之类的路由网关，"
+                       f"再把它的地址填到「上游地址」。")
             except Exception as e:
                 msg = f"❌ 错误: {e!r}"
             self.q.put(("setup", msg))
