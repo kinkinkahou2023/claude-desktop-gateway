@@ -1,106 +1,75 @@
-"""loopback TCP 转发器：127.0.0.1:<local> -> <host>:<port>。
+﻿"""客户端 loopback 转发器：127.0.0.1:<port> -> <host>:<port>。
 
-为什么需要它
-------------
-Claude Desktop 的 URL 校验只允许 http 指向 loopback 主机名
-（127.0.0.1 / localhost / [::1]）。当模型服务在局域网另一台机器上、
-且只提供明文 HTTP 时，可以在**客户端本机**跑一个转发器，
-让 Claude 直连 http://127.0.0.1:<local>，由转发器再转发到真实地址。
+解决的核心问题
+--------------
+Claude Desktop 只允许 http:// 指向 loopback（127.0.0.1/localhost/[::1]）。
+别人的本地 LLM 通常只提供 http://10.0.0.14:8686 这种明文 HTTP，
+服务端不会帮你做 TLS。
 
-和 cc-switch 的"路由模式"的区别
-------------------------------
-- cc-switch 路由：它自己占 15721，做 Anthropic->上游 的协议转换，还要改写模型名
-- 本转发器：纯 TCP 字节透传，不解析不改写任何 HTTP 内容，不涉及模型名映射
-  Claude 与模型服务之间仍然只有一跳（客户端 -> 服务端），
-  转发器只是让地址落在 loopback 上。
+解法全在**客户端**：跑这个转发器，Claude 连 http://127.0.0.1:18080
+（命中白名单），转发器把字节原样转发到远端的明文 HTTP 服务。
 
-用法
-----
-    python -m claude_desktop_gateway.forwarder --listen 18080 --target 10.0.0.14:8686
+- 零服务端改动
+- 零证书
+- 纯 TCP 字节透传，不改 HTTP、不改模型名、无协议转换
+
+用法：
+    python -m claude_desktop_gateway.forwarder --port 18080 --target 10.0.0.14:8686
 """
-
 from __future__ import annotations
-
 import argparse
 import socket
 import socketserver
 import sys
 import threading
-import time
-from typing import Iterable
+
+TARGET_HOST = ""
+TARGET_PORT = 0
+VERBOSE = False
 
 
 class _Pipe(socketserver.BaseRequestHandler):
-    """把一个 socket 的内容原样搬到另一个 socket。"""
-
-    def handle(self) -> None:
-        upstream = self.server.upstream  # type: ignore[attr-defined]
+    def handle(self):
+        # 每个连接独立建 upstream，避免并发串流
         try:
-            upstream.connect((self.server.target_host, self.server.target_port))  # type: ignore[attr-defined]
+            up = socket.create_connection((TARGET_HOST, TARGET_PORT), timeout=10)
         except OSError as e:
-            self.request.close()
-            if self.server.verbose:  # type: ignore[attr-defined]
+            if VERBOSE:
                 print(f"[fwd] upstream connect failed: {e}", file=sys.stderr)
             return
-
         client = self.request
-        client.settimeout(None)
-        upstream.settimeout(None)
-        lock = threading.Lock()
-        total = [0, 0]  # up, down
+        with up:
+            self._copy(client, up, client_to_up=True)
+            self._copy(up, client, client_to_up=False)
 
-        def pump(src: socket.socket, dst: socket.socket, idx: int) -> None:
+    @staticmethod
+    def _copy(src, dst, client_to_up):
+        try:
+            while True:
+                data = src.recv(65536)
+                if not data:
+                    break
+                dst.sendall(data)
+        except OSError:
+            pass
+        finally:
             try:
-                while True:
-                    data = src.recv(65536)
-                    if not data:
-                        break
-                    with lock:
-                        total[idx] += len(data)
-                    dst.sendall(data)
+                dst.shutdown(socket.SHUT_WR)
             except OSError:
                 pass
-            finally:
-                try:
-                    dst.shutdown(socket.SHUT_WR)
-                except OSError:
-                    pass
-
-        t1 = threading.Thread(target=pump, args=(client, upstream, 0), daemon=True)
-        t2 = threading.Thread(target=pump, args=(upstream, client, 1), daemon=True)
-        t1.start()
-        t2.start()
-        t1.join()
-        t2.join()
-        for s in (client, upstream):
-            try:
-                s.close()
-            except OSError:
-                pass
-        if self.server.verbose:  # type: ignore[attr-defined]
-            print(f"[fwd] closed up={total[0]}B down={total[1]}B", file=sys.stderr)
 
 
 class _Server(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
-    target_host = ""
-    target_port = 0
-    upstream: socket.socket
-    verbose = False
 
 
-def serve(listen_host: str, listen_port: int, target_host: str, target_port: int,
-          verbose: bool = False) -> None:
+def serve(listen_host="127.0.0.1", listen_port=18080,
+          target_host="", target_port=0, verbose=False):
+    global TARGET_HOST, TARGET_PORT, VERBOSE
+    TARGET_HOST, TARGET_PORT, VERBOSE = target_host, target_port, verbose
     srv = _Server((listen_host, listen_port), _Pipe)
-    srv.target_host = target_host
-    srv.target_port = target_port
-    srv.verbose = verbose
-    srv.upstream = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    print(
-        f"[fwd] http://{listen_host}:{listen_port} -> http://{target_host}:{target_port}",
-        flush=True,
-    )
+    print(f"[fwd] http://{listen_host}:{listen_port} -> http://{target_host}:{target_port}", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
@@ -109,18 +78,16 @@ def serve(listen_host: str, listen_port: int, target_host: str, target_port: int
         srv.server_close()
 
 
-def main(argv: Iterable[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="loopback TCP 转发器（让 Claude Desktop 能直连明文 HTTP 的局域网服务）")
-    ap.add_argument("--listen", default="127.0.0.1", help="本地监听地址，默认 127.0.0.1")
-    ap.add_argument("--port", type=int, default=18080, help="本地监听端口，默认 18080")
-    ap.add_argument("--target", required=True, help="上游 host:port，例如 10.0.0.14:8686")
-    ap.add_argument("--verbose", action="store_true")
-    args = ap.parse_args(list(argv) if argv is not None else None)
-
-    host, _, port = args.target.rpartition(":")
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="客户端 loopback 转发器")
+    ap.add_argument("--listen", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=18080)
+    ap.add_argument("--target", required=True, help="上游 host:port")
+    a = ap.parse_args(list(argv) if argv is not None else None)
+    host, _, port = a.target.rpartition(":")
     if not host or not port.isdigit():
         ap.error("--target 必须是 host:port")
-    serve(args.listen, args.port, host, int(port), args.verbose)
+    serve(a.listen, a.port, host, int(port), verbose=False)
     return 0
 
 
