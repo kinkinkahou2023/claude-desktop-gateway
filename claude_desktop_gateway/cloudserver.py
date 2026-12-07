@@ -151,6 +151,13 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         body = self._read_body()
 
         if self.passthrough:
+            if self.verbose:
+                import sys as _sys
+                keys = [k for k in body.keys() if k not in ("messages", "system", "tools")]
+                _sys.stderr.write("[gw] keys=%s effort=%r output_config=%r thinking=%r\n"
+                                 % (keys, body.get("effort"),
+                                    body.get("output_config"), body.get("thinking")))
+                _sys.stderr.flush()
             # 上游本身就是 Anthropic Messages API（如 MiniMax 的 /anthropic/v1），
             # 不需要协议转换，只换模型名后原样转发。
             req_model = body.get("model") or ""

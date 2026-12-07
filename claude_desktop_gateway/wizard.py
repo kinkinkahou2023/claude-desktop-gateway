@@ -1,127 +1,139 @@
-﻿# -*- coding: utf-8 -*-
-"""图形向导：填地址 -> 获取模型列表 -> 模型映射表 -> 保存。小白不用记任何格式。"""
+﻿"""云端接入向导：深色主题，0 命令。
+
+厂商 -> Key -> 获取模型列表 -> 四个档位分别映射到哪个模型 -> 保存。
+"""
+from __future__ import annotations
+
 import json
 import threading
 import tkinter as tk
 from tkinter import font as tf, messagebox, ttk
 from urllib.parse import urlsplit
 
-from . import catalog, urlrules
+from . import catalog, theme, urlrules
+from .theme import ACCENT, BG, ERR, OK, SURFACE, TEXT, TEXT_DIM, TEXT_FAINT, WARN
 
-ROLES = ["sonnet", "opus", "fable", "haiku"]
-# Claude 认识的模型 ID 必须带版本号，否则报 "Configured model not available"
-# Claude 模型 ID 从模型目录动态读（catalog.py），官方改名不会失效
-COLORS = {"bg": "#1e1e1e", "panel": "#252526", "fg": "#d4d4d4",
-          "accent": "#4ec9b0", "blue": "#569cd6", "purple": "#c586c0"}
+#: 四个模型角色（对应 Claude 的 sonnet/opus/fable/haiku）
+ROLES = [
+    ("Sonnet", "sonnet", "日常主力"),
+    ("Opus",   "opus",   "复杂任务"),
+    ("Fable",  "fable",  "高难挑战"),
+    ("Haiku",  "haiku",  "快速应答"),
+]
 
 
-class Wiz:
+class CloudWiz:
+    """云端接入向导窗口。"""
+
     def __init__(self, parent, app):
         self.app = app
         self.win = tk.Toplevel(parent)
-        self.win.title("一键配置向导")
-        self.win.geometry("940x560")
-        self.win.minsize(860, 520)
-        self.win.configure(bg=COLORS["bg"])
-        self.model_ids = []
+        self.win.title("云端接入")
+        self.win.geometry("940x660")
+        self.win.minsize(880, 600)
+        self.win.configure(bg=BG)
+        self.model_ids: list[str] = []
+        self.rows = []
         self._build()
 
-    def _build(self):
-        top = tk.Frame(self.win, bg=COLORS["bg"])
-        top.pack(fill="x", padx=18, pady=(16, 6))
-        tk.Label(top, text="◈ 一键配置", font=tf.Font(size=16, weight="bold"),
-                 fg=COLORS["accent"], bg=COLORS["bg"]).pack(side="left")
+    def _build(self) -> None:
+        win = self.win
 
-        f = tf.Font(size=10)
-        fb = tf.Font(size=10, weight="bold")
+        # 标题
+        tk.Label(win, text="◈  云端接入", font=tf.Font(size=16, weight="bold"),
+                 fg=TEXT, bg=BG).pack(anchor="w", padx=26, pady=(20, 2))
+        tk.Label(win, text="Claude 只说 Anthropic 协议，这里把请求转给任意云端模型",
+                 font=("Segoe UI", 10), fg=TEXT_FAINT, bg=BG).pack(anchor="w", padx=26)
 
-        row1 = tk.Frame(self.win, bg=COLORS["bg"])
-        row1.pack(fill="x", padx=18, pady=6)
-        tk.Label(row1, text="LLM 地址：", fg=COLORS["fg"], bg=COLORS["bg"], font=fb).pack(side="left")
-        self.addr = tk.Entry(row1, bg="#161616", fg=COLORS["fg"], font=f, width=48,
-                             insertbackground=COLORS["fg"], relief="flat")
-        self.addr.insert(0, "http://10.0.0.14:8686")
-        self.addr.pack(side="left", padx=6, ipady=4)
-        tk.Label(row1, text="API Key：", fg=COLORS["fg"], bg=COLORS["bg"], font=fb).pack(side="left", padx=(16, 0))
-        self.key = tk.Entry(row1, bg="#161616", fg=COLORS["fg"], font=f, width=18,
-                            insertbackground=COLORS["fg"], relief="flat", show="")
-        self.key.insert(0, "strata-local")
-        self.key.pack(side="left", padx=6, ipady=4)
+        # 表单卡片
+        form = theme.card(win)
+        form.pack(fill="x", padx=26, pady=(16, 10))
 
-        row2 = tk.Frame(self.win, bg=COLORS["bg"])
-        row2.pack(fill="x", padx=18, pady=4)
-        self.btn_fetch = tk.Button(row2, text="⇩ 获取模型列表", command=self.fetch,
-                                   bg=COLORS["blue"], fg="#fff", font=fb,
-                                   relief="flat", padx=14, pady=6)
+        r1 = ttk.Frame(form, style="Card.TFrame")
+        r1.pack(fill="x", padx=16, pady=(14, 6))
+        ttk.Label(r1, text="厂商", style="Card.TLabel").pack(side="left")
+        self.provider = ttk.Combobox(r1, width=18, state="readonly",
+                                     values=[n for n, _ in urlrules.list_providers()])
+        self.provider.set("deepseek")
+        self.provider.pack(side="left", padx=(8, 16))
+        self.provider.bind("<<ComboboxSelected>>", lambda e: self._on_provider())
+        ttk.Label(r1, text="API Key", style="Card.TLabel").pack(side="left")
+        self.key = ttk.Entry(r1, width=34)
+        self.key.pack(side="left", padx=(8, 0))
+
+        r2 = ttk.Frame(form, style="Card.TFrame")
+        r2.pack(fill="x", padx=16, pady=(6, 14))
+        ttk.Label(r2, text="上游地址", style="Card.TLabel").pack(side="left")
+        self.base = ttk.Entry(r2, width=52)
+        self.base.pack(side="left", padx=(8, 12))
+        self.btn_fetch = ttk.Button(r2, text="⇩ 获取模型列表", style="TButton",
+                                    command=self.fetch)
         self.btn_fetch.pack(side="left")
-        self.fetch_hint = tk.Label(row2, text="点一下自动列出你 LLM 支持的模型", fg="#888", bg=COLORS["bg"])
-        self.fetch_hint.pack(side="left", padx=12)
+        self.hint = ttk.Label(r2, text="点一下自动列出云端支持的模型", style="CardDim.TLabel")
+        self.hint.pack(side="left", padx=(10, 0))
 
-        tbl = tk.Frame(self.win, bg=COLORS["panel"], padx=10, pady=10)
-        tbl.pack(fill="both", expand=True, padx=18, pady=10)
-        heads = ["模型角色", "菜单显示名（随便写）", "实际请求模型（选一个）", "声明 1M"]
-        widths = [12, 26, 30, 10]
-        for i, h in enumerate(heads):
-            tk.Label(tbl, text=h, fg=COLORS["accent"], bg=COLORS["panel"],
-                     font=fb, anchor="w").grid(row=0, column=i, padx=6, pady=(0, 8), sticky="w")
+        self._on_provider()
+
+        # 档位映射表
+        tbl_card = theme.card(win)
+        tbl_card.pack(fill="both", expand=True, padx=26, pady=(0, 10))
+        hdr = ttk.Frame(tbl_card, style="Card.TFrame")
+        hdr.pack(fill="x", padx=16, pady=(14, 4))
+        for text, w in (("模型角色", 14), ("菜单显示名", 22), ("实际请求模型", 30), ("1M", 6)):
+            ttk.Label(hdr, text=text, style="Card.TLabel",
+                      width=w, anchor="w").pack(side="left")
 
         self.rows = []
-        for ri, role in enumerate(ROLES, start=1):
-            tk.Label(tbl, text=role, fg=COLORS["purple"], bg=COLORS["panel"],
-                     font=fb, width=widths[0], anchor="w").grid(row=ri, column=0, padx=6, pady=4, sticky="w")
-            disp = tk.Entry(tbl, bg="#161616", fg=COLORS["fg"], font=f, width=widths[1],
-                            insertbackground=COLORS["fg"], relief="flat")
-            disp.insert(0, f"我的 {role}")
-            disp.grid(row=ri, column=1, padx=6, pady=4, ipady=3, sticky="w")
+        for i, (label, tier, note) in enumerate(ROLES):
+            line = ttk.Frame(tbl_card, style="Card.TFrame")
+            line.pack(fill="x", padx=16, pady=3)
+            ttk.Label(line, text=label, style="Card.TLabel", width=14,
+                      anchor="w").pack(side="left")
+            disp = ttk.Entry(line, width=22)
+            disp.insert(0, label)
+            disp.pack(side="left", padx=(0, 8))
+            real = ttk.Combobox(line, width=30, state="normal")
+            real.pack(side="left", padx=(0, 8))
+            var = tk.BooleanVar(value=True)
+            ttk.Checkbutton(line, variable=var, style="TCheckbutton").pack(side="left")
+            self.rows.append((tier, disp, real, var))
+        tk.Label(tbl_card, text="在 Claude 里切换模型 = 切换这里对应的云端模型和价格档",
+                 style="CardDim.TLabel", font=("Segoe UI", 9)).pack(anchor="w", padx=16, pady=(6, 14))
 
-            real = ttk.Combobox(tbl, width=widths[2], font=f, state="normal")
-            real.set("")
-            real.grid(row=ri, column=2, padx=6, pady=4, sticky="w")
+        # 底部
+        bot = ttk.Frame(win)
+        bot.pack(fill="x", padx=26, pady=(0, 20))
+        ttk.Button(bot, text="保存并应用", style="Primary.TButton",
+                   command=self.save).pack(side="right")
+        ttk.Button(bot, text="取消", style="Ghost.TButton",
+                   command=self.win.destroy).pack(side="right", padx=8)
 
-            v = tk.BooleanVar(value=True)
-            tk.Checkbutton(tbl, variable=v, bg=COLORS["panel"], fg=COLORS["fg"],
-                           selectcolor="#2d2d30", activebackground=COLORS["panel"]).grid(
-                           row=ri, column=3, padx=6, pady=4, sticky="w")
-            self.rows.append((role, disp, real, v))
+    def _on_provider(self) -> None:
+        p = urlrules.CLOUD_PROVIDERS.get(self.provider.get().strip(), {})
+        self.base.delete(0, "end")
+        self.base.insert(0, p.get("base_url", ""))
+        auth = p.get("auth", "bearer")
+        self.key.insert(0, "")
 
-        tip = tk.Label(self.win, text='获取模型列表后，「实际请求模型」那列会自动填好；留空则自动用 Sonnet。',
-                       fg="#888", bg=COLORS["bg"], font=tf.Font(size=9))
-        tip.pack(padx=18, pady=(0, 4), anchor="w")
-
-        bot = tk.Frame(self.win, bg=COLORS["bg"])
-        bot.pack(fill="x", padx=18, pady=12)
-        tk.Button(bot, text="保存并应用", command=self.save, bg="#ce9178", fg="#1a1a1a",
-                  font=fb, relief="flat", padx=18, pady=8).pack(side="right")
-        tk.Button(bot, text="取消", command=self.win.destroy, bg=COLORS["panel"],
-                  fg=COLORS["fg"], font=fb, relief="flat", padx=14, pady=8).pack(side="right", padx=8)
-
-    def _base(self):
-        u = self.addr.get().strip().rstrip("/")
-        for s in ("/v1", "/v1/"):
-            if u.endswith(s):
-                u = u[:-len(s)]
-        return u
-
-    def fetch(self):
-        url = self._base()
+    # ---------------------------------------------------------- 取模型
+    def fetch(self) -> None:
+        base = self.base.get().strip().rstrip("/")
         key = self.key.get().strip()
         self.btn_fetch.config(state="disabled", text="获取中...")
-        self.fetch_hint.config(text="正在拉取模型列表...")
+        self.hint.config(text="正在拉取模型列表...")
 
         def work():
-            from . import setup
-            # 远端可达才能拉；若是局域网地址，直接用远端拉
-            ids, err = self._fetch_models(url, key)
-            self.win.after(0, lambda: self._fetch_done(ids, err))
+            ids, err = self._pull(base, key)
+            self.win.after(0, lambda: self._fetched(ids, err))
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _fetch_models(self, base, key):
+    def _pull(self, base: str, key: str) -> tuple[list[str], str]:
         import urllib.request
-        u = base + "/v1/models"
+        u = base + "/models"
         req = urllib.request.Request(u, headers={
             "Content-Type": "application/json",
-            "Authorization": "Bearer " + (key or "x"),
+            "Authorization": f"Bearer {key or 'x'}",
             "x-api-key": key or "x",
         })
         try:
@@ -132,255 +144,133 @@ class Wiz:
         items = data.get("data") if isinstance(data, dict) else None
         if not isinstance(items, list):
             return [], "响应里没有 data 数组"
-        ids = [str(it.get("id")) for it in items if isinstance(it, dict) and it.get("id")]
-        return ids, ""
+        return [str(it.get("id")) for it in items if isinstance(it, dict) and it.get("id")], ""
 
-    def _fetch_done(self, ids, err):
+    def _fetched(self, ids: list[str], err: str) -> None:
         self.btn_fetch.config(state="normal", text="⇩ 获取模型列表")
         if err:
-            self.fetch_hint.config(text="失败: " + err[:60])
+            self.hint.config(text=f"失败：{err[:40]}")
             messagebox.showerror("获取失败", err, parent=self.win)
             return
         self.model_ids = ids
-        for role, disp, real, v in self.rows:
+        for tier, disp, real, var in self.rows:
             real["values"] = ids
             if ids:
                 real.set(ids[0])
-        self.fetch_hint.config(text=f"✓ 找到 {len(ids)} 个模型，已自动填入")
+                disp.delete(0, "end")
+                disp.insert(0, ids[0])
+        self.hint.config(text=f"✓ 找到 {len(ids)} 个模型")
 
-    def save(self):
-        url = self._base()
-        key = self.key.get().strip()
-        name = "我的模型"
-        specs = []
-        for role, disp, real, v in self.rows:
-            real_model = (real.get() or "").strip() or f"claude-{role}"
-            display = (disp.get() or "").strip()
-            # 模型 ID 必须用官方目录里真实存在的，否则 Claude 报
-            # "Configured model not available"。目录会随官方更新自动刷新。
-            # 原生 Claude 模型 ID —— Claude 必须认得它，Effort 档位才会自动出现。
-            # 优先用目录实时的（官方改名自动跟上），再退回历史候选。
-            parts = [catalog.claude_model_for(role)]
-            if v.get():
-                parts.append("1m")
-            if display:
-                parts.append(f"label={display}")
-            specs.append(",".join(parts))
-
-        self.win.destroy()
-        self.app.status.config(text="正在配置 ...")
-        self.app.root.update()
-        # 复用 app 的 run_setup：传多条 spec
-        self.app.run_models(url, key, name, specs, self.model_ids)
-
-class CloudWiz:
-    """云端接入向导：厂商下拉 -> Key -> 获取模型 -> 映射表 -> 保存。"""
-    def __init__(self, parent, app):
-        self.app = app
-        self.win = tk.Toplevel(parent)
-        self.win.title("云端接入向导")
-        self.win.geometry("940x560")
-        self.win.minsize(860, 520)
-        self.win.configure(bg=COLORS["bg"])
-        self.model_ids = []
-        self._build()
-
-    def _build(self):
-        from . import urlrules
-        top = tk.Frame(self.win, bg=COLORS["bg"])
-        top.pack(fill="x", padx=18, pady=(16, 6))
-        tk.Label(top, text="◈ 云端接入", font=tf.Font(size=16, weight="bold"),
-                 fg=COLORS["accent"], bg=COLORS["bg"]).pack(side="left")
-
-        f = tf.Font(size=10)
-        fb = tf.Font(size=10, weight="bold")
-        row1 = tk.Frame(self.win, bg=COLORS["bg"])
-        row1.pack(fill="x", padx=18, pady=6)
-        tk.Label(row1, text="厂商：", fg=COLORS["fg"], bg=COLORS["bg"], font=fb).pack(side="left")
-        names = [n for n, _ in urlrules.list_providers()]
-        self.provider = ttk.Combobox(row1, values=names, width=18, font=f, state="readonly")
-        self.provider.set("deepseek")
-        self.provider.pack(side="left", padx=6)
-        self.provider.bind("<<ComboboxSelected>>", self._on_provider)
-
-        tk.Label(row1, text="API Key：", fg=COLORS["fg"], bg=COLORS["bg"], font=fb).pack(side="left", padx=(16, 0))
-        self.key = tk.Entry(row1, bg="#161616", fg=COLORS["fg"], font=f, width=32,
-                            insertbackground=COLORS["fg"], relief="flat")
-        self.key.pack(side="left", padx=6, ipady=4)
-
-        row2 = tk.Frame(self.win, bg=COLORS["bg"])
-        row2.pack(fill="x", padx=18, pady=4)
-        tk.Label(row2, text="上游地址：", fg=COLORS["fg"], bg=COLORS["bg"], font=fb).pack(side="left")
-        self.base = tk.Entry(row2, bg="#161616", fg=COLORS["fg"], font=f, width=48,
-                             insertbackground=COLORS["fg"], relief="flat")
-        self.base.pack(side="left", padx=6, ipady=4)
-        self._set_base("deepseek")
-
-        row3 = tk.Frame(self.win, bg=COLORS["bg"])
-        row3.pack(fill="x", padx=18, pady=4)
-        self.btn_fetch = tk.Button(row3, text="⇩ 获取模型列表", command=self.fetch,
-                                   bg=COLORS["blue"], fg="#fff", font=fb, relief="flat", padx=14, pady=6)
-        self.btn_fetch.pack(side="left")
-        self.hint = tk.Label(row3, text="点一下自动列出云端模型", fg="#888", bg=COLORS["bg"])
-        self.hint.pack(side="left", padx=12)
-
-        tbl = tk.Frame(self.win, bg=COLORS["panel"], padx=10, pady=10)
-        tbl.pack(fill="both", expand=True, padx=18, pady=10)
-        heads = ["模型角色", "菜单显示名", "实际请求模型（选一个）", "声明 1M"]
-        for i, h in enumerate(heads):
-            tk.Label(tbl, text=h, fg=COLORS["accent"], bg=COLORS["panel"], font=fb,
-                     anchor="w").grid(row=0, column=i, padx=6, pady=(0, 8), sticky="w")
-        self.rows = []
-        for ri, role in enumerate(ROLES, start=1):
-            tk.Label(tbl, text=role, fg=COLORS["purple"], bg=COLORS["panel"], font=fb,
-                     width=12, anchor="w").grid(row=ri, column=0, padx=6, pady=4, sticky="w")
-            disp = tk.Entry(tbl, bg="#161616", fg=COLORS["fg"], font=f, width=26,
-                            insertbackground=COLORS["fg"], relief="flat")
-            disp.insert(0, f"云端 {role}")
-            disp.grid(row=ri, column=1, padx=6, pady=4, ipady=3, sticky="w")
-            real = ttk.Combobox(tbl, width=30, font=f, state="normal")
-            real.grid(row=ri, column=2, padx=6, pady=4, sticky="w")
-            v = tk.BooleanVar(value=True)
-            tk.Checkbutton(tbl, variable=v, bg=COLORS["panel"], fg=COLORS["fg"],
-                           selectcolor="#2d2d30", activebackground=COLORS["panel"]).grid(
-                           row=ri, column=3, padx=6, pady=4, sticky="w")
-            self.rows.append((role, disp, real, v))
-
-        bot = tk.Frame(self.win, bg=COLORS["bg"])
-        bot.pack(fill="x", padx=18, pady=12)
-        tk.Button(bot, text="保存并应用", command=self.save, bg="#ce9178", fg="#1a1a1a",
-                  font=fb, relief="flat", padx=18, pady=8).pack(side="right")
-        tk.Button(bot, text="取消", command=self.win.destroy, bg=COLORS["panel"],
-                  fg=COLORS["fg"], font=fb, relief="flat", padx=14, pady=8).pack(side="right", padx=8)
-
-    def _set_base(self, name):
-        from . import urlrules
-        u = urlrules.provider_base_url(name) or ""
-        self.base.delete(0, "end")
-        self.base.insert(0, u)
-
-    def _on_provider(self, event=None):
-        self._set_base(self.provider.get().strip())
-
-    def fetch(self):
-        base = self.base.get().strip().rstrip("/")
-        key = self.key.get().strip()
-        self.btn_fetch.config(state="disabled", text="获取中...")
-
-        def work():
-            ids, err = self._fetch(base, key)
-            self.win.after(0, lambda: self._done(ids, err))
-        threading.Thread(target=work, daemon=True).start()
-
-    def _fetch(self, base, key):
-        import urllib.request
-        u = base + "/models"
-        req = urllib.request.Request(u, headers={
-            "Content-Type": "application/json",
-            "Authorization": "Bearer " + (key or "x")})
-        try:
-            with urllib.request.urlopen(req, timeout=20) as r:
-                data = json.loads(r.read().decode("utf-8", "replace"))
-        except Exception as e:
-            return [], str(e)
-        items = data.get("data") if isinstance(data, dict) else None
-        if not isinstance(items, list):
-            return [], "响应里没有 data 数组"
-        ids = [str(it.get("id")) for it in items if isinstance(it, dict) and it.get("id")]
-        return ids, ""
-
-    def _done(self, ids, err):
-        self.btn_fetch.config(state="normal", text="⇩ 获取模型列表")
-        if err:
-            self.hint.config(text="失败: " + err[:60])
-            messagebox.showerror("获取失败", err, parent=self.win)
-            return
-        self.model_ids = ids
-        for role, disp, real, v in self.rows:
-            real["values"] = ids
-            if ids:
-                real.set(ids[0])
-        self.hint.config(text=f"✓ 找到 {len(ids)} 个模型，已自动填入")
-
-    def save(self):
+    # ---------------------------------------------------------- 保存
+    def save(self) -> None:
         base = self.base.get().strip().rstrip("/")
         key = self.key.get().strip()
         provider = self.provider.get().strip()
-        specs = []
-        reals = []
-        for role, disp, real, v in self.rows:
-            display = (disp.get() or "").strip()
-            real_model = (real.get() or "").strip()
-            # 模型 ID 必须用官方目录里真实存在的，否则 Claude 报
-            # "Configured model not available"。目录会随官方更新自动刷新。
-            parts = [catalog.claude_model_for(role)]
-            if v.get():
+        if not base:
+            messagebox.showerror("缺少上游地址", "请填上游地址", parent=self.win)
+            return
+        if not key:
+            messagebox.showerror("缺少 API Key", "请填 API Key", parent=self.win)
+            return
+
+        specs, reals, labels = [], [], []
+        for tier, disp, real, var in self.rows:
+            label = disp.get().strip()
+            real_model = real.get().strip()
+            cid = catalog.claude_model_for(tier)
+            parts = [cid]
+            if var.get():
                 parts.append("1m")
-            if display:
-                parts.append(f"label={display}")
+            if label:
+                parts.append(f"label={label}")
             specs.append(",".join(parts))
             reals.append(real_model)
+            labels.append(f"{tier}→{real_model}")
+
         self.win.destroy()
         self.app.status.config(text="正在配置云端 ...")
         self.app.root.update()
-        self.app.run_cloud(base, key, provider, specs, reals)
+        self.app.run_cloud(base, key, provider, specs, reals, labels)
+
 class Manager:
-    """条目管理：列表 + 启用 + 删除，不用看命令行。"""
+    """条目管理：启用 / 删除 / 新建，全程点按钮。"""
+
     def __init__(self, parent, app):
         self.app = app
         self.win = tk.Toplevel(parent)
         self.win.title("管理配置条目")
-        self.win.geometry("760x460")
-        self.win.configure(bg=COLORS["bg"])
+        self.win.geometry("880x520")
+        self.win.minsize(760, 420)
+        self.win.configure(bg=BG)
         self._build()
         self.refresh()
 
-    def _build(self):
-        top = tk.Frame(self.win, bg=COLORS["bg"])
-        top.pack(fill="x", padx=18, pady=(14, 8))
-        tk.Label(top, text="◈ 配置条目", font=tf.Font(size=15, weight="bold"),
-                 fg=COLORS["accent"], bg=COLORS["bg"]).pack(side="left")
-        tk.Button(top, text="刷新", command=self.refresh, bg=COLORS["panel"],
-                  fg=COLORS["fg"], font=tf.Font(size=10), relief="flat",
-                  padx=10, pady=4).pack(side="right")
+    def _build(self) -> None:
+        win = self.win
+        tk.Label(win, text="◈  配置条目", font=tf.Font(size=15, weight="bold"),
+                 fg=TEXT, bg=BG).pack(anchor="w", padx=26, pady=(20, 2))
+        tk.Label(win, text="点击「启用」切换当前生效的网关",
+                 font=("Segoe UI", 10), fg=TEXT_FAINT, bg=BG).pack(anchor="w", padx=26)
 
-        self.listbox = tk.Frame(self.win, bg=COLORS["panel"])
-        self.listbox.pack(fill="both", expand=True, padx=18, pady=8)
+        self.list = theme.card(win)
+        self.list.pack(fill="both", expand=True, padx=26, pady=(14, 10))
 
-    def refresh(self):
+        bot = ttk.Frame(win)
+        bot.pack(fill="x", padx=26, pady=(0, 20))
+        ttk.Button(bot, text="刷新", style="TButton",
+                   command=self.refresh).pack(side="left")
+        ttk.Button(bot, text="关闭", style="Ghost.TButton",
+                   command=self.win.destroy).pack(side="right")
+
+    def refresh(self) -> None:
         from . import configlib
-        for w in list(self.listbox.winfo_children()):
+        for w in list(self.list.winfo_children()):
             w.destroy()
         meta = configlib.LibraryMeta.load()
         entries = configlib.list_entries()
-        f = tf.Font(size=10)
-        fb = tf.Font(size=10, weight="bold")
-        for i, e in enumerate(entries):
-            row = tk.Frame(self.listbox, bg=COLORS["panel"], padx=10, pady=6)
-            row.pack(fill="x", pady=3)
+        if not entries:
+            ttk.Label(self.list, text="还没有配置条目", style="CardDim.TLabel").pack(
+                anchor="w", padx=16, pady=14)
+            return
+        for e in entries:
             active = e.entry_id == meta.applied_id
-            mark = "● 生效中" if active else "○"
-            tk.Label(row, text=mark, fg=COLORS["accent"] if active else "#666",
-                     bg=COLORS["panel"], font=fb, width=9, anchor="w").pack(side="left")
-            tk.Label(row, text=e.name or "?", fg=COLORS["fg"], bg=COLORS["panel"],
-                     font=fb, width=22, anchor="w").pack(side="left")
-            tk.Label(row, text=e.base_url, fg="#888", bg=COLORS["panel"],
-                     font=f, width=34, anchor="w").pack(side="left")
+            row = ttk.Frame(self.list, style="Card.TFrame")
+            row.pack(fill="x", padx=16, pady=6)
+            mark = tk.Label(row, text="●" if active else "○",
+                            fg=OK if active else TEXT_FAINT,
+                            bg=SURFACE, font=("Segoe UI", 11))
+            mark.pack(side="left")
+            ttk.Label(row, text=e.name or "(无名)", style="Card.TLabel",
+                      width=26, anchor="w").pack(side="left")
+            ttk.Label(row, text=e.base_url or "", style="CardDim.TLabel",
+                      width=40, anchor="w").pack(side="left")
+            ttk.Label(row, text=f"{len(e.models)} 模型", style="CardDim.TLabel").pack(side="left")
             if not active:
-                tk.Button(row, text="启用", command=lambda id=e.entry_id: self.activate(id),
-                          bg=COLORS["blue"], fg="#fff", font=f, relief="flat",
-                          padx=10, pady=3).pack(side="left", padx=4)
-                tk.Button(row, text="删除", command=lambda id=e.entry_id: self.remove(id),
-                          bg="#5a2d2d", fg="#f88", font=f, relief="flat",
-                          padx=10, pady=3).pack(side="left", padx=4)
+                ttk.Button(row, text="启用", style="TButton",
+                           command=lambda i=e.entry_id: self.activate(i)).pack(side="right", padx=4)
+                ttk.Button(row, text="删除", style="Ghost.TButton",
+                           command=lambda i=e.entry_id: self.remove(i)).pack(side="right")
+            else:
+                ttk.Label(row, text="  生效中", style="CardDim.TLabel").pack(side="right")
 
-    def activate(self, entry_id):
+    def activate(self, entry_id: str) -> None:
         from . import configlib
         configlib.switch_to(entry_id)
         self.refresh()
-        messagebox.showinfo("已切换", "重启 Claude Desktop 后生效。", parent=self.win)
+        self.app.refresh_status()
 
-    def remove(self, entry_id):
+    def remove(self, entry_id: str) -> None:
         from . import configlib
-        configlib.delete_entry(entry_id)
-        self.refresh()
+        e = configlib.GatewayEntry.load(entry_id)
+        if not e:
+            return
+        if not messagebox.askyesno("删除确认",
+                                   f"确定删除「{e.name}」？",
+                                   parent=self.win):
+            return
+        try:
+            configlib.delete_entry(entry_id)
+            self.refresh()
+            self.app.refresh_status()
+        except Exception as ex:
+            messagebox.showerror("删除失败", str(ex), parent=self.win)

@@ -810,6 +810,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-write", action="store_true", help="不写 Claude 配置")
     p.set_defaults(func=cmd_cloud)
 
+    p = sub.add_parser("manage", help="打开图形化管理器（启停服务、开关机自启）")
+    p.set_defaults(func=lambda a: __import__(
+        "claude_desktop_gateway.svcmgr", fromlist=["gui"]).gui())
+
     p = sub.add_parser("providers", help="列出已知云端厂商")
     p.set_defaults(func=cmd_providers)
 

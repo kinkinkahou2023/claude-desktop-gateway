@@ -27,6 +27,12 @@ hiddenimports = [
     "claude_desktop_gateway.cloudgw",
     "claude_desktop_gateway.cloudserver",
     "claude_desktop_gateway.mkcert",
+    "claude_desktop_gateway.svcmgr",
+    "claude_desktop_gateway.theme",
+    "claude_desktop_gateway.maptable",
+    "claude_desktop_gateway.catalog",
+    "claude_desktop_gateway.wizard",
+    "claude_desktop_gateway.config",
 ]
 
 excludes = [
