@@ -36,6 +36,14 @@ FALLBACK_MODELS = {
 }
 FALLBACK_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 
+#: 各档位的历史候选 ID（CC Switch 硬编码的那套），目录读不到时兜底
+FALLBACK_CANDIDATES = {
+    "sonnet": ["claude-sonnet-5-5", "claude-sonnet-5"],
+    "opus": ["claude-opus-5-5", "claude-opus-5"],
+    "fable": ["claude-fable-5-2", "claude-fable-5-1", "claude-fable-5"],
+    "haiku": ["claude-haiku-5-5", "claude-haiku-4-5-20251001"],
+}
+
 
 def _catalog() -> dict | None:
     f = paths.user_data_dir() / "model-catalog" / "published.json"
@@ -97,6 +105,31 @@ def claude_model_for(tier: str) -> str:
     """某档位当前的模型 ID。"""
     return claude_models().get(tier, FALLBACK_MODELS.get(tier, f"claude-{tier}"))
 
+
+
+
+def claude_models_for(tier: str) -> list[str]:
+    """某档位的所有候选模型 ID（目录里该档位的全部模型，主推的在前）。
+
+    为什么需要多个
+    --------------
+    官方会改模型 ID（claude-haiku-4-5 -> claude-haiku-4-5-20251001 ->
+    claude-haiku-5-5）。CC Switch 的做法是硬编码每个档位的多个候选 ID
+    （opus-5 / opus-5-5、sonnet-5 / sonnet-5-5、fable-5 / fable-5-2 / fable-5-1）。
+
+    本工具优先用目录实时读到的（官方改名会自动跟上），
+    再把历史候选作为兜底 —— 万一目录缓存过期或模型被下线，至少还有一个能用。
+    """
+    out: list[str] = []
+    for mid in models_by_tier().get(tier, []):
+        if mid not in out:
+            out.append(mid)
+    for mid in FALLBACK_CANDIDATES.get(tier, []):
+        if mid not in out:
+            out.append(mid)
+    if not out:
+        out = [claude_models().get(tier, f"claude-{tier}")]
+    return out
 
 def is_valid_model_id(model_id: str) -> bool:
     """模型 ID 是否在当前目录里（用于校验用户填的东西）。"""

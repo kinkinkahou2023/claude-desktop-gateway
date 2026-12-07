@@ -327,7 +327,71 @@ const dataOffset  = 8 + pickle2Size;       // 文件内容起点
 
 ---
 
-## 10. 附：asar 里的其它有用信息
+## 10. CC Switch 是怎么做的（逆向自 cc-switch.exe）
+
+从二进制里挖出的字符串（`cc_switch_lib::claude_desktop_config` 模块）：
+
+```
+inferenceProvider  inferenceGatewayBaseUrl  inferenceModels
+modelDiscoveryEnabled  claude_desktop.provider.official_not_routable
+apply  configLibrary/...json  _meta.json  claude_desktop_config.json
+sonnet  opus  fable  haiku  /claude-desktop
+claude-sonnet-5   ANTHROPIC_DEFAULT_SONNET_MODEL
+claude-opus-5     ANTHROPIC_DEFAULT_OPUS_MODEL
+claude-haiku-4-5  ANTHROPIC_DEFAULT_HAIKU_MODEL
+claude-fable-5    ANTHROPIC_DEFAULT_FABLE_MODEL
+claude-haiku-5-5
+supported installed configured profilePath configLibraryPath mode
+expectedBaseUrl actualBaseUrl proxyRunning staleRawModels missingRouteMappings
+```
+
+### 架构
+
+```
+Claude Desktop ──http://127.0.0.1:15721/claude-desktop──> cc-switch 代理
+                     ├─ 多协议转换（Anthropic / OpenAI Responses / OpenAI Chat）
+                     ├─ 模型名映射（claude-sonnet-5 → MiniMax-M3.1-Flash）
+                     └─ 转发到上游
+```
+
+代理路径带 `/claude-desktop` 后缀，用来区分 Claude Desktop 的请求和其他客户端。
+
+### 关键：它写进 configLibrary 的是原生 Claude 模型 ID
+
+```
+claude-sonnet-5   claude-opus-5   claude-haiku-4-5   claude-fable-5
+```
+
+**这印证了本工具的核心结论**：模型 ID 必须是 Claude 自己目录里存在的原生 ID。
+用 `anthropic/claude-sonnet-5` 或 `qwen3.6-35b` 都会被拒。
+
+### 它硬编码了每档位的多个候选 ID
+
+```
+opus:   claude-opus-5      / claude-opus-5-5
+sonnet: claude-sonnet-5    / claude-sonnet-5-5
+fable:  claude-fable-5     / claude-fable-5-2 / claude-fable-5-1
+haiku:  claude-haiku-5-5
+```
+
+官方改模型名时它必须跟着更新（`claude-haiku-4-5` 就因此失效过）。
+
+**本工具的做法更好**：从 Claude 自己的模型目录
+（`<userData>/model-catalog/published.json`）实时读，官方改名自动跟上；
+同时保留历史候选作为兜底（见 `catalog.py` 的 `FALLBACK_CANDIDATES`）。
+
+### 它的"路由"到底是什么
+
+不是路由分发，是**本地 SSL/协议转发 + 模型名映射**。
+本工具的网关做的是同一件事，只是协议转换更少（Anthropic 直通）。
+
+差别在配置生命周期：
+- CC Switch 退出时会「写回直连」覆写用户配置（日志：`退出清理完成：客户端已指回直连`）
+- 本工具写一次就稳定
+
+---
+
+## 11. 附：asar 里的其它有用信息
 
 **Electron fuse**（`Claude.exe` 里查）：
 

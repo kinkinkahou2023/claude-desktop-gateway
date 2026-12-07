@@ -158,6 +158,8 @@ class Wiz:
             display = (disp.get() or "").strip()
             # 模型 ID 必须用官方目录里真实存在的，否则 Claude 报
             # "Configured model not available"。目录会随官方更新自动刷新。
+            # 原生 Claude 模型 ID —— Claude 必须认得它，Effort 档位才会自动出现。
+            # 优先用目录实时的（官方改名自动跟上），再退回历史候选。
             parts = [catalog.claude_model_for(role)]
             if v.get():
                 parts.append("1m")

@@ -27,6 +27,68 @@ Claude Desktop  ──http(s)──>  你的网关 (Anthropic Messages API)  ─
 
 ---
 
+## 关键机制（实测得出，官方文档没写）
+
+### 模型 ID 必须是「原生 Claude 模型 ID」
+
+Claude Desktop 会校验 `inferenceModels` 里的模型名。写错就是这两种结局：
+
+| 写法 | 结果 |
+|---|---|
+| `qwen3.6-35b` | 被移除 → `picker = 0`（模型选择器空的） |
+| `anthropic/claude-sonnet-5` | `Configured model not available` |
+| `claude-sonnet-5` | ✅ 正常 |
+
+**只有 Claude 自己模型目录里存在的原生 ID 才被接受**。所以要用你的真实模型名（Qwen3.6、MiniMax-M3.1-Flash…）做显示名，而不是当 ID 用：
+
+```json
+{
+  "name": "claude-sonnet-5",              ← 原生 ID，Claude 认得
+  "labelOverride": "MiniMax-M3.1-Flash",  ← 显示名，随便填
+  "supports1m": true,
+  "prefer1m": true
+}
+```
+
+### Effort（推理等级）自动跟着模型走
+
+**不要写 `maxEffort`**。源码里它是 `.catch("low")` —— 不写等于锁死 low。
+正确做法是用原生 ID，Claude 会去模型目录查这个模型自带的档位：
+
+```
+claude-sonnet-5-5   → low, medium, high, xhigh, max   (5档)
+claude-opus-4-6     → low, medium, high, max           (4档)
+claude-haiku-4-5-20251001 → []                          (无档位)
+```
+
+档位数量**每个模型不一样**，所以不能硬编码 —— 工具从
+`<userData>/model-catalog/published.json` 动态读，官方改模型名会自动跟上。
+
+### 模型名映射在网关层做
+
+Claude 发的模型名（`claude-sonnet-5`）要变成上游认识的（`MiniMax-M3.1-Flash`），
+这一步在本地网关做：
+
+```
+Claude Desktop ──Anthropic──> cdg 网关 ──换模型名──> 上游
+                              (纯转发，不改协议)
+```
+
+### 和 CC Switch 的关系
+
+CC Switch 也能做同样的事（它起一个本地代理 + 模型名映射）。区别：
+
+| | CC Switch | 本工具 |
+|---|---|---|
+| 需要装 GUI 应用 | 要 | 免安装单文件 EXE |
+| 命令行 / 脚本化 / 批量部署 | 无 | 有 |
+| 写完配置后是否稳定 | **退出时会「写回直连」覆写配置** | 写一次就稳定 |
+| 局域网自建模型的零中继直连 | 做不到（`http://` 非 loopback 会被拒） | 可以（服务端加 TLS 终结） |
+
+两者可以共存：云端厂商用 CC Switch 切换方便，自建模型用本工具做零中继直连。
+
+---
+
 ## 快速开始
 
 ```bash
@@ -212,7 +274,7 @@ cdg apply --url https://... --key ... \
 | `name,1m-extra` | 只 `supports1m`（多出一个带 1M 的条目，默认条目不变） |
 | `name,as=claude-sonnet-5` | `behavesAs`：声明这个 ID 背后是哪个 Claude 模型 |
 | `name,label=我的模型` | `labelOverride`：模型选择器里的显示名 |
-| `name,effort=max` | `maxEffort`：该模型允许的最高 effort |
+| ~~`name,effort=xxx`~~ | ~~已废弃~~ `maxEffort` 不写等于锁死 low；档位应交给原生 Claude ID 自动决定 |
 
 多个模型用 `;` 分隔。
 
