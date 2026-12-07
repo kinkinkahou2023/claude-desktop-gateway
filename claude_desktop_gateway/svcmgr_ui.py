@@ -193,8 +193,8 @@ class Manager:
         # 按钮
         bot = ttk.Frame(root)
         bot.pack(fill="x", padx=26, pady=(4, 16))
-        ttk.Button(bot, text="应用配置", style="Primary.TButton",
-                   command=self.start).pack(side="left")
+        ttk.Button(bot, text="✓ 应用并生效", style="Primary.TButton",
+                   command=self.apply_and_restart).pack(side="left")
         ttk.Button(bot, text="启动服务", style="TButton",
                    command=self.start).pack(side="left", padx=6)
         ttk.Button(bot, text="停止服务", style="TButton",
@@ -302,6 +302,74 @@ class Manager:
     def stop(self) -> None:
         ok = stop_gateway()
         self.msg.set("网关已停止" if ok else "没有找到运行中的网关进程")
+
+    def apply_and_restart(self) -> None:
+        """一步到位：保存 -> 写 Claude 配置 / 起网关 -> 重启 Claude。"""
+        import subprocess
+        import time
+        from . import configlib, catalog
+
+        up, key, mm = self._values()
+        if not up or not key:
+            self.msg.set("请先填上游地址和 API Key")
+            return
+
+        self.save()
+        self.msg.set("正在应用配置并重启 Claude Desktop ...")
+        self.root.update()
+
+        def w():
+            try:
+                direct = self._is_direct()
+                if direct:
+                    # 直连：写 Claude 配置（原生 ID）
+                    cfg = {
+                        "inferenceProvider": "gateway",
+                        "inferenceGatewayBaseUrl": up.rstrip("/"),
+                        "inferenceGatewayAuthScheme": "bearer",
+                        "inferenceGatewayApiKey": key,
+                        "inferenceModels": [
+                            {"name": catalog.claude_model_for(t),
+                             "labelOverride": (disp.get().strip() or t),
+                             "supports1m": True, "prefer1m": True}
+                            for (t, disp, _real, _v) in self.map_tbl.rows
+                        ],
+                        "modelDiscoveryEnabled": False,
+                    }
+                    configlib.create_entry(f"直连 {up}", cfg)
+                else:
+                    # 网关模式：起网关 + 写指向 18100 的 Claude 配置
+                    from .svcmgr import start_gateway
+                    start_gateway(up, key, mm)
+                    time.sleep(2)
+                    cfg = {
+                        "inferenceProvider": "gateway",
+                        "inferenceGatewayBaseUrl": "http://127.0.0.1:18100",
+                        "inferenceGatewayAuthScheme": "bearer",
+                        "inferenceGatewayApiKey": "local",
+                        "inferenceModels": [
+                            {"name": catalog.claude_model_for(t),
+                             "labelOverride": (disp.get().strip() or t),
+                             "supports1m": True, "prefer1m": True}
+                            for (t, disp, _real, _v) in self.map_tbl.rows
+                        ],
+                        "modelDiscoveryEnabled": False,
+                    }
+                    configlib.create_entry(f"网关 {up}", cfg)
+
+                time.sleep(1)
+                subprocess.run(["taskkill", "/F", "/IM", "claude.exe"],
+                               capture_output=True)
+                time.sleep(6)
+                subprocess.Popen(
+                    'cmd /c start "" "shell:AppsFolder\\Claude_pzs8sxrjxfjjc!Claude"',
+                    shell=True)
+                self.root.after(0, lambda: self.msg.set(
+                    "✅ 已应用配置并重启 Claude Desktop"
+                    "（首次出现欢迎页时点一下 Continue）"))
+            except Exception as ex:
+                self.root.after(0, lambda: self.msg.set(f"❌ 应用失败：{ex!r}"))
+        threading.Thread(target=w, daemon=True).start()
 
     def restart_claude(self) -> None:
         import subprocess
