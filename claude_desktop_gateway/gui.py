@@ -214,11 +214,11 @@ class App:
                 if getattr(sys, "frozen", False):
                     exe = sys.executable
                     args = (f'serve cloud --upstream "{base}" --api-key "{key}" '
-                            f'--listen {listen}{map_args}')
+                            f'--listen {listen} --passthrough{map_args}')
                 else:
                     exe = sys.executable
                     args = (f'-m claude_desktop_gateway.cloudserver --upstream "{base}" '
-                            f'--api-key "{key}" --listen {listen}{map_args}')
+                            f'--api-key "{key}" --listen {listen} --passthrough{map_args}')
                 svc = service.install("cdg-cloud-gateway", exe, args)
                 time.sleep(2)
 

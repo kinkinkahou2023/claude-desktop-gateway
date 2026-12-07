@@ -700,6 +700,7 @@ def cmd_serve(args) -> int:
             extra_headers=cloudgw.parse_extra_headers(args.header or []),
             verbose=args.verbose,
             model_map=cloudgw.parse_model_map(args.model_map or []),
+            passthrough=args.passthrough,
         )
         return 0
 
@@ -819,6 +820,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--api-key", default="", help="cloud: 上游 API key")
     p.add_argument("--auth", choices=["bearer", "x-api-key"], help="cloud: 鉴权方式")
     p.add_argument("--default-model", help="cloud: 默认模型名")
+    p.add_argument("--passthrough", action="store_true",
+                   help="cloud: 上游本身就是 Anthropic Messages API 时用，"
+                        "不做协议转换，只换模型名后原样转发")
     p.add_argument("--header", action="append", help="cloud: 额外请求头 'Name: value'")
     p.add_argument("--model-map", action="append", default=[],
                    help="cloud: 模型名映射 'claude-sonnet-5=真实模型名'，可重复")

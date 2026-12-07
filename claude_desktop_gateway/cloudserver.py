@@ -30,6 +30,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     extra_headers: dict[str, str] = {}
     verbose = False
     model_map: dict = {}
+    passthrough = False
 
     def log_message(self, fmt: str, *args) -> None:
         if self.verbose:
@@ -104,8 +105,79 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return
         self._json(200, data)
 
+    def _relay(self, req):
+        """原样转发请求并把响应送回客户端（支持 SSE 流式）。"""
+        try:
+            resp = urllib.request.urlopen(req, timeout=600)
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "replace")
+            self._json(e.code, {"type": "error", "error": {
+                "type": "api_error", "message": detail[:800]}})
+            return
+        except Exception as e:  # noqa: BLE001
+            self._json(502, {"type": "error", "error": {
+                "type": "api_error", "message": f"upstream unreachable: {e}"}})
+            return
+
+        ctype = resp.headers.get("Content-Type") or ""
+        if "text/event-stream" in ctype:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            try:
+                while True:
+                    chunk = resp.read(4096)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            finally:
+                resp.close()
+            return
+
+        body = resp.read()
+        resp.close()
+        self.send_response(resp.status)
+        self.send_header("Content-Type", ctype or "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def _handle_messages(self) -> None:
         body = self._read_body()
+
+        if self.passthrough:
+            # 上游本身就是 Anthropic Messages API（如 MiniMax 的 /anthropic/v1），
+            # 不需要协议转换，只换模型名后原样转发。
+            req_model = body.get("model") or ""
+            candidates = [req_model]
+            if req_model.startswith("anthropic/"):
+                candidates.append(req_model[len("anthropic/"):])
+            else:
+                candidates.append("anthropic/" + req_model)
+            mapped = ""
+            for c in candidates:
+                if c in self.model_map:
+                    mapped = self.model_map[c]
+                    break
+            if not mapped and "*" in self.model_map:
+                mapped = self.model_map["*"]
+            if mapped:
+                body = dict(body)
+                body["model"] = mapped
+            url = self.upstream.rstrip("/") + "/messages"
+            req = urllib.request.Request(
+                url, data=json.dumps(body).encode(),
+                headers=cloudgw.upstream_headers(self.api_key, self.auth, self.extra_headers),
+                method="POST",
+            )
+            self._relay(req)
+            return
+
         oai = cloudgw.anthropic_to_openai(body, self.default_model)
         req_model = oai.get("model") or ""
         candidates = [req_model]
@@ -175,7 +247,7 @@ class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 def serve(listen: str, upstream: str, api_key: str, auth: str,
           default_model: str, extra_headers: dict[str, str],
-          verbose: bool = False, model_map=None) -> None:
+          verbose: bool = False, model_map=None, passthrough: bool = False) -> None:
     host, _, port = listen.rpartition(":")
     host = host or "127.0.0.1"
 
@@ -185,6 +257,7 @@ def serve(listen: str, upstream: str, api_key: str, auth: str,
     _Handler.default_model = default_model
     _Handler.extra_headers = extra_headers
     _Handler.verbose = verbose
+    _Handler.passthrough = passthrough
     _Handler.model_map = model_map or {}
 
     httpd = _Server((host, int(port)), _Handler)
